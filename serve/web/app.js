@@ -23,6 +23,13 @@ const shortCpu = s => String(s || "").replace(/\((R|TM)\)/gi, "").replace(/\s+\d
 const storeGet = k => { try { return sessionStorage.getItem(k); } catch (_) { return null; } };
 const storeSet = (k, v) => { try { sessionStorage.setItem(k, v); } catch (_) { /* private mode */ } };
 let apiKey = storeGet("basalt.key") || "";
+
+async function get(path) {
+  const r = await fetch(path, { cache: "no-store", headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {} });
+  if (r.status === 401) throw Object.assign(new Error("locked"), { locked: true });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
 let M = null;          // the last combined state snapshot
 
 /* ---- fields the page draws once the server sends them. Each is read only through ahead(); until it arrives, its panel is
@@ -179,11 +186,12 @@ function drawHero(live, hist, reqs, best, slots, total) {
   $("#dec-v").classList.toggle("idle", !liveDec);
   $("#dec-v").style.color = liveDec ? heatAt(Math.max(.56, clamp(dec / heatTop(best.decode && best.decode.tok_s, dec), 0, 1))) : "";
   html($("#dec-chart"), miniChart(tail(hist.tok_s), liveDec ? "var(--accent)" : "var(--fg-2)", liveDec ? "rgba(255,122,61,.14)" : "rgba(154,164,173,.08)", dec));
-  hoverChart($("#dec-chart"), tail(hist.tok_s));
-  const bd = best.decode, bp = bestRead(best, reqs), conv = M.conversation;
+hoverChart($("#dec-chart"), tail(hist.tok_s));
+  const bd = best.decode, bp = bestRead(best, reqs), conv = M.conversation, pDec = (M.p85 || {}).decode, pPre = (M.p85 || {}).prefill;
   const act = slots.filter(x => x.is_processing).length;
   text($("#dec-sub"), total > 1 ? act ? BTI18N.t('hero.slotsBusy', { total, active: act }) : BTI18N.t('hero.slotsIdle', { total }) : act ? BTI18N.t('hero.oneSlotBusy') : BTI18N.t('hero.oneSlotIdle'));
   $("#dec-v").title = [bd ? BTI18N.t('hero.bestDecodeTitle', { rate: fmt(bd.tok_s, 1), id: bd.id, tokens: fmt(bd.output_tokens), time: clock(bd.time * 1000) }) : "",
+    pDec ? `P85 ${fmt(pDec.tok_s, 1)} tok/s · the 85th percentile of ${fmt(pDec.n)} kept requests with at least ${fmt(pDec.min_tokens)} output tokens` : "",
     cached(conv, live) ? BTI18N.t('hero.chatCachedLine', { n: conv.parked, gib: gib(conv.bytes) }) : ""].filter(Boolean).join("\n");
 
   // the live read rate while reading, else the newest finished request's that really read its prompt (a follow-up that read a
@@ -202,7 +210,8 @@ function drawHero(live, hist, reqs, best, slots, total) {
   const hit = r && r.prompt_tokens > 0 && num(r.reused) ? Math.round(r.reused / r.prompt_tokens * 100) : null;
   text($("#pre-sub"), lp ? BTI18N.t(lp.seconds != null ? (hit != null ? 'hero.lastPromptTimedCached' : 'hero.lastPromptTimed') : (hit != null ? 'hero.lastPromptPlainCached' : 'hero.lastPromptPlain'), { ...lp, pct: hit }) : "");
   $("#pre-v").title = [lp ? BTI18N.t(lp.seconds != null ? 'hero.lastPromptTitleTimed' : 'hero.lastPromptTitlePlain', lp) : "", hit != null ? BTI18N.t('hero.prefixCacheHitLine', { pct: hit }) : "",
-    bp ? BTI18N.t('hero.bestPrefillTitle', { rate: fmt(bp.tok_s), id: bp.id, tokens: fmt(bp.read_tokens) }) : ""].filter(Boolean).join("\n");
+    bp ? BTI18N.t('hero.bestPrefillTitle', { rate: fmt(bp.tok_s), id: bp.id, tokens: fmt(bp.read_tokens) }) : "",
+    pPre ? `P85 ${fmt(pPre.tok_s)} tok/s · the 85th percentile of ${fmt(pPre.n)} kept reads of at least ${fmt(pPre.min_tokens)} newly read tokens` : ""].filter(Boolean).join("\n");
 }
 
 /* ---- the expert map. Its cells fill the column. Without a per-expert map from the server (PENDING) it is the last request's lookup
@@ -544,14 +553,16 @@ function ctxHistory(reqs) {
     + `<div class="xl"><span>${esc(BTI18N.t('requests.oldest'))}</span><span>${esc(BTI18N.t('requests.latest'))}</span></div></div></div>`;
 }
 function lastList(reqs, best) {
-  const r = reqs[0], bd = best.decode, bp = bestRead(best, reqs);
+  const r = reqs[0], bd = best.decode, bp = bestRead(best, reqs), p = M.p85 || {}, pd = p.decode, pp = p.prefill;
   return `<h3>${esc(BTI18N.t('requests.lastRequest'))}</h3><dl class="kv">`
     + kv(esc(BTI18N.t('requests.prompt')), r && num(r.prompt_tokens) ? num(r.prompt_ms) ? esc(BTI18N.t('requests.promptTokensTimed', { tokens: fmt(r.prompt_tokens), seconds: (r.prompt_ms / 1000).toFixed(2) })) : esc(BTI18N.t('requests.promptTokensPlain', { tokens: fmt(r.prompt_tokens) })) : "-")
     + kv(esc(BTI18N.t('requests.prefixCacheHit')), r && r.prompt_tokens > 0 && num(r.reused) ? `${Math.round(r.reused / r.prompt_tokens * 100)}%` : "-")
     + kv(esc(BTI18N.t('requests.decode')), r && num(r.decode_tok_s) ? `${r.decode_tok_s.toFixed(1)} tok/s` : "-") + `</dl>`
     + `<h3>${esc(BTI18N.t('requests.bestSinceStarted'))}</h3><dl class="kv">`
     + (bd ? `<div title="${esc(BTI18N.t('requests.bestDecodeTitle', { id: bd.id, tokens: fmt(bd.output_tokens), time: clock(bd.time * 1000) }))}"><dt>${esc(BTI18N.t('requests.decode'))}</dt><dd>${fmt(bd.tok_s, 1)} tok/s</dd></div>` : kv(BTI18N.t('requests.decode'), "-"))
-    + (bp ? `<div title="${esc(BTI18N.t('requests.bestPrefillTitle', { id: bp.id, tokens: fmt(bp.read_tokens), time: clock(bp.time * 1000) }) + (bp.recent ? `, ${esc(BTI18N.t('requests.fastestRecent'))}` : ""))}"><dt>${esc(BTI18N.t('requests.prefill'))}</dt><dd>${fmt(bp.tok_s)} tok/s</dd></div>` : kv(BTI18N.t('requests.prefill'), "-")) + `</dl>`;
+    + (pd ? `<div title="The 85th percentile of ${fmt(pd.n)} kept requests with at least ${fmt(pd.min_tokens)} output tokens"><dt>Decode P85</dt><dd>${fmt(pd.tok_s, 1)} tok/s</dd></div>` : "")
+    + (bp ? `<div title="${esc(BTI18N.t('requests.bestPrefillTitle', { id: bp.id, tokens: fmt(bp.read_tokens), time: clock(bp.time * 1000) }) + (bp.recent ? `, ${esc(BTI18N.t('requests.fastestRecent'))}` : ""))}"><dt>${esc(BTI18N.t('requests.prefill'))}</dt><dd>${fmt(bp.tok_s)} tok/s</dd></div>` : kv(BTI18N.t('requests.prefill'), "-"))
+    + (pp ? `<div title="The 85th percentile of ${fmt(pp.n)} kept reads of at least ${fmt(pp.min_tokens)} newly read tokens"><dt>Prefill P85</dt><dd>${fmt(pp.tok_s)} tok/s</dd></div>` : "") + `</dl>`;
 }
 function cacheList(conv, live) {
   const up = !["unloaded", "asleep", "loading"].includes(live.state) && conv, refused = up && num(conv.refused) && conv.refused > 0;
@@ -851,7 +862,8 @@ function draw() {
   else if (tab === "hw") drawHw(M.hardware || {}, M.hardware_static || {}, hist, eng);
 }
 
-/* ---- logs: a level class per line, a warning count, the footer ticker, a filter ---- */
+/* ---- logs: a level class per line, a warning count, the footer ticker; the level filter's buttons carry the
+   server's lifetime counts, and a level's own newest lines come from the server ---- */
 // the engine's long conversation cache lines, shortened for the panel (the log and the API keep the raw line)
 function shortLog(msg) {
   const k = n => n >= 1000 ? `${Math.round(n / 1000)}k` : String(n), g = b => BTI18N.t('ui.gibAmount', { n: (b / 1024 ** 3).toFixed(1) });
@@ -862,6 +874,9 @@ function shortLog(msg) {
 }
 const logEl = $("#log"), MAXLOG = 400;
 let logCount = 0, warnCount = 0, follow = true;
+let logBuf = [], logLevels = null, logTab = sessionStorage.getItem("basalt.logtab") || "all";
+let logWin = null, logWinMax = 0;      // the open level's newest lines, fetched from the server's whole ring
+const logShown = e => logTab === "all" || e.lvl === logTab;
 const srcTag = s => s === "srv" ? BTI18N.t('ui.server') : s === "eng" ? BTI18N.t('ui.engine') : s;
 function lineEl(e) {
   const d = document.createElement("div");
@@ -872,28 +887,67 @@ function lineEl(e) {
   d.append(t, s, m); d.title = e.msg;
   return d;
 }
-function append(lines) {
-  if (!lines || !lines.length) return;
+function levelCount(l) {               // the server's lifetime counts, not the ones this client happened to keep
+  return !logLevels ? 0 : l === "all" ? (logLevels.info || 0) + (logLevels.warn || 0) + (logLevels.err || 0) : (logLevels[l] || 0);
+}
+function drawLFilter() {
+  $("#lfilter").querySelectorAll("button").forEach(b => {
+    b.setAttribute("aria-pressed", String(b.dataset.f === logTab));
+    const word = b.dataset.f === "warn" ? "Warnings" : b.dataset.f === "err" ? "Errors" : "All";
+    b.textContent = logLevels ? `${word} (${fmt(levelCount(b.dataset.f))})` : word;
+  });
+}
+function emptyNote(text) {
+  const d = document.createElement("div"); d.className = "empty"; d.textContent = text; logEl.replaceChildren(d);
+}
+function domAppend(lines) {
+  if (!lines.length) return;
   logEl.querySelector(".empty")?.remove();
   logEl.append(...lines.map(lineEl));
   while (logEl.childElementCount > MAXLOG) logEl.firstChild.remove();
+  if (follow) logEl.scrollTop = logEl.scrollHeight;
+}
+function renderLogs() {                // the All level shows the client's own newest lines
+  const lines = logBuf.filter(logShown);
+  if (lines.length) { logEl.replaceChildren(...lines.map(lineEl)); if (follow) logEl.scrollTop = logEl.scrollHeight; }
+  else emptyNote("No log lines yet.");
+}
+async function showLogs() {            // the level buttons ask the server for the newest lines at their level,
+  drawLFilter();                       // so boot-time lines show up although no client kept them
+  if (logTab === "all") { logWin = null; renderLogs(); return; }
+  const tab = logTab;
+  logWin = null;
+  try {
+    const r = await get(`api/logs?level=${tab}&limit=${MAXLOG}&after=0`);
+    if (logTab !== tab) return;        // another level was chosen while this was in flight
+    logWin = r.lines; logWinMax = logWin.length ? logWin[logWin.length - 1].id : 0;
+    if (logWin.length) { logEl.replaceChildren(...logWin.map(lineEl)); if (follow) logEl.scrollTop = logEl.scrollHeight; }
+    else emptyNote(logLevels && logLevels[tab] ? `The ${tab === "warn" ? "warning" : "error"} lines are older than what the server keeps.` : `No ${tab === "warn" ? "warnings" : "errors"}.`);
+  } catch (e) { /* the metrics poll reports the connection */ }
+}
+function append(lines) {
+  logBuf.push(...lines);
+  if (logBuf.length > MAXLOG) logBuf.splice(0, logBuf.length - MAXLOG);
   logCount += lines.length; warnCount += lines.filter(l => l.lvl === "warn" || l.lvl === "err").length;
   const z = lines[lines.length - 1];
   text($("#ticker-t"), `${clock(z.t * 1000)}  ${srcTag(z.src)}  ${shortLog(z.msg)}`);
   $("#ticker").dataset.lvl = z.lvl;
-  if (follow) logEl.scrollTop = logEl.scrollHeight;
+  if (logTab === "all") domAppend(lines);
+  else if (logWin) {                   // a live line at the open level joins the window's lines
+    const fresh = lines.filter(e => e.lvl === logTab && e.id > logWinMax);
+    if (fresh.length) { logWinMax = fresh[fresh.length - 1].id; domAppend(fresh); }
+  }
   draw();
 }
 logEl.addEventListener("scroll", () => { follow = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 12; $("#jump").hidden = follow; });
 $("#jump").onclick = () => { follow = true; logEl.scrollTop = logEl.scrollHeight; $("#jump").hidden = true; };
 $("#lfilter").addEventListener("click", e => {
-  const b = e.target.closest("button[data-f]"); if (!b) return;
-  $("#lfilter").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
-  logEl.classList.toggle("warnonly", b.dataset.f === "warn");
-  if (follow) logEl.scrollTop = logEl.scrollHeight;
+  const b = e.target.closest("button[data-f]"); if (!b || b.dataset.f === logTab) return;
+  logTab = b.dataset.f; try { sessionStorage.setItem("basalt.logtab", logTab); } catch (err) { /* private mode */ }
+  showLogs();
 });
 function clearLog(note) {
-  logCount = 0; warnCount = 0;
+  logCount = 0; warnCount = 0; logBuf = []; logWin = null; logWinMax = 0;
   const d = document.createElement("div"); d.className = "empty"; d.textContent = note; logEl.replaceChildren(d);
   text($("#ticker-t"), "");
   $("#ticker").dataset.lvl = "";
@@ -961,6 +1015,15 @@ const connectLogs = stream(() => "api/logs/stream" + (lastLog === null ? "" :
   if (reset && !fresh.length && !data.dropped) draw();
 }, state => text($("#log-status"), { connecting: BTI18N.t('ui.connecting'), locked: BTI18N.t('ui.apiKeyRequired'),
   live: BTI18N.t('ui.live'), offline: BTI18N.t('ui.disconnectedRetrying') }[state]));
+/* the server's lifetime level counts: /api/logs answers with them on every call, so a line-free
+   poll keeps the level buttons' numbers current without touching the SSE line transport */
+async function pollLevels() {
+  try {
+    const r = await get("api/logs?after=9e18&limit=1");
+    if (r.levels) { logLevels = r.levels; drawLFilter(); }
+  } catch (e) { /* the state stream reports the connection */ }
+  setTimeout(pollLevels, 2000);
+}
 $("#auth").onsubmit = e => {
   e.preventDefault(); apiKey = $("#key").value.trim(); storeSet("basalt.key", apiKey);
   connectState(); connectLogs();
@@ -1057,4 +1120,5 @@ async function resetTotals() {
 
 $("#host").textContent = location.host;
 fetch("health").then(r => r.json()).then(h => { $("#keyed").hidden = !h.api_key; }).catch(() => {});
-drawPanes(); connectState(); connectLogs();
+showLogs();
+drawPanes(); connectState(); connectLogs(); pollLevels();
