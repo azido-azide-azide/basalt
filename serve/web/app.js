@@ -1045,7 +1045,6 @@ const connectLogs = stream(() => "api/logs/stream" + (lastLog === null ? "" :
   if (reset && !fresh.length && !data.dropped) draw();
 }, state => text($("#log-status"), { connecting: "Connecting", locked: "API key required",
   live: "Live", offline: "Disconnected; retrying" }[state]));
-}
 /* the server's lifetime level counts: /api/logs answers with them on every call, so a line-free
    poll keeps the level buttons' numbers current without touching the SSE line transport */
 async function pollLevels() {
@@ -1054,6 +1053,7 @@ async function pollLevels() {
     if (r.levels) { logLevels = r.levels; drawLFilter(); }
   } catch (e) { /* the state stream reports the connection */ }
   setTimeout(pollLevels, 2000);
+}
 $("#auth").onsubmit = e => {
   e.preventDefault(); apiKey = $("#key").value.trim(); storeSet("basalt.key", apiKey);
   connectState(); connectLogs();
