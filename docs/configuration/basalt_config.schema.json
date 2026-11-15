@@ -212,6 +212,7 @@
     "pool-affinity": {"enum": ["auto", "p-cores", "pcores", "all"], "description": "Which cores size the worker pool (workers are not pinned): all (one worker per physical core), auto (hybrid CPUs: the P-cores minus the host's, plus the E-cores) or p-cores (the P-cores minus the host's). Auto when not set."},
     "mmap-experts": {"type": "boolean", "description": "Flash-Next only. Use a file mapping instead of the RAM copy. The first rounds after a restart run slower while pages fault in, so drop them from benchmarks."},
     "shared-expert-arena": {"type": ["string", "number"], "description": "Flash-Next only. One shared file for the resident arena across processes (put it on `/dev/shm`)."},
+    "load-threads": {"type": ["string", "number"], "description": "Flash-Next only. Threads that read the pack into the resident arena at start-up. Start-up time only; it changes no output."},
     "resident-cpu-experts": {"type": "boolean", "description": "Flash-Next only. With `mmap-experts`: keep RAM-resident experts in ordinary RAM."},
     "resident-experts": {"type": "boolean", "description": "Flash-Next only. Keep experts the GPU does not hold in page-locked RAM. Falls back to a file mapping when RAM is short."},
     "resident-budget-gib": {"type": ["string", "number"], "description": "At most N GiB of experts in RAM, hottest first."},

@@ -126,6 +126,7 @@ bool apply_flag(const model::FlagRow& row, const model::FlagValue& value, model:
     case Flag::gpu_stages: o.gpu_stages = true; break;
     case Flag::mmap_experts: o.mmap_experts = true; break;
     case Flag::shared_expert_arena: o.shared_expert_arena = text; break;
+    case Flag::load_threads: o.load_threads = (int) value.number; break;
     case Flag::resident_cpu_experts: o.resident_cpu_experts = o.resident_cpu_explicit = true; break;
     case Flag::resident_experts:
         o.mmap_experts = o.resident_cpu_experts = o.resident_pin = o.resident_soft = true;
