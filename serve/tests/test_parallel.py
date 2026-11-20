@@ -61,7 +61,8 @@ class PickSlot(unittest.TestCase):
         e.slot_busy = [True] * 3
         self.assertIsNone(self.pick(e, [7, 8]))
         e.slot_busy = [False] * 3
-        self.assertEqual(self.pick(e, [1, 2, 3]), 1)                 # a held prompt is never the WHOLE prompt
+        self.assertEqual(self.pick(e, [1, 2, 3]), 1)                 # with no match at all it falls back to an empty slot
+        self.assertEqual(e.pick_slot([3, 0, 0], 3), 0)               # a prompt that repeats a held one in full keeps it
 
     def test_a_partial_match_does_not_outrank_a_slot_that_holds_nothing(self):
         e = self.engine(2)
@@ -266,7 +267,7 @@ class ParallelCase(unittest.TestCase):
 
     def start(self, slots, fit=None, slot_cache=False, fail=False, ready=None, multi=None, drafts=False, counts=False,
               nopp=False, reuse=False, slot0_solo=False, solo_any=False, pms=False, windows=False, bwait=0,
-              continuous=False, share_head=False, prefix=False, prefill_gate=False, left=False):
+              continuous=False, share_head=False, prefix=False, prefill_gate=False, left=False, fullcover=False):
         self.tmp = tempfile.TemporaryDirectory()
         script = Path(self.tmp.name) / "fake_engine.py"
         script.write_text(FAKE_BATCH, encoding="utf-8")
@@ -291,6 +292,7 @@ class ParallelCase(unittest.TestCase):
         extra += ["--share-head"] if share_head else []
         extra += ["--prefix"] if prefix else []
         extra += ["--prefill-gate"] if prefill_gate else []
+        extra += ["--fullcover"] if fullcover else []
         with mock.patch.object(subprocess, "Popen",
                                lambda cmd, **kw: real([sys.executable, str(script), *cmd[1:]], **kw)):
             self.engine = ProcessEngine("basalt", extra)
