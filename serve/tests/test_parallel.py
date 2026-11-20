@@ -40,6 +40,7 @@ ready = int(args[args.index("--ready") + 1]) if "--ready" in args else 4096
 MULTI = int(args[args.index("--multi") + 1]) if "--multi" in args else 3
 nopp = "--nopp" in args               # no PP lines while a prompt is read: a read beside the windows reports none
 bwait = int(args[args.index("--bwait") + 1]) if "--bwait" in args else 0   # admissions beside a running slot answered BWAIT
+fullcover = "--fullcover" in args       # a slot holding a prompt whole reports it covered (an identical resend)
 STEP = 0.02
 s0 = "--slot0solo" in args           # slot 0 is the solo session: GEN copies the best slot's conversation over slot 0
 CH = 4096 if s0 else 32
@@ -110,6 +111,8 @@ held_slot = {}       # slot -> the ids its idle conversation holds
 def match(b, ids):   # what a slot's idle conversation continues of a prompt: its whole stream when that starts the
     # prompt, else 0 - a shared head alone is another conversation, as the engine reports it
     h = held_slot.get(b, [])
+    if fullcover and len(h) >= len(ids) and h[:len(ids)] == ids:
+        return len(ids)     # the prompt is what the slot holds, to its last token: the engine says so
     if h and len(h) < len(ids) and ids[:len(h)] == h:
         return len(h)
     if share_head:              # unless asked: the head it shares, a conversation that holds more than the prompt covers
@@ -326,7 +329,8 @@ class PickSlot(unittest.TestCase):
         e.slot_busy = [True] * 3
         self.assertIsNone(self.pick(e, [7, 8]))
         e.slot_busy = [False] * 3
-        self.assertEqual(self.pick(e, [1, 2, 3]), 1)                 # a held prompt is never the WHOLE prompt
+        self.assertEqual(self.pick(e, [1, 2, 3]), 1)                 # with no match at all it falls back to an empty slot
+        self.assertEqual(e.pick_slot([3, 0, 0], 3), 0)               # a prompt that repeats a held one in full keeps it
 
     def test_a_partial_match_does_not_outrank_a_slot_that_holds_nothing(self):
         e = self.engine(2)
@@ -379,7 +383,7 @@ class ParallelCase(unittest.TestCase):
 
     def start(self, slots, fit=None, slot_cache=False, fail=False, ready=None, multi=None, drafts=False, counts=False,
               nopp=False, reuse=False, slot0_solo=False, solo_any=False, pms=False, windows=False, bwait=0,
-              continuous=False, share_head=False):
+              continuous=False, share_head=False, fullcover=False):
         self.tmp = tempfile.TemporaryDirectory()
         script = Path(self.tmp.name) / "fake_engine.py"
         script.write_text(FAKE_BATCH, encoding="utf-8")
@@ -401,6 +405,7 @@ class ParallelCase(unittest.TestCase):
         extra += ["--bwait", str(bwait)] if bwait else []
         extra += ["--continuous"] if continuous else []
         extra += ["--share-head"] if share_head else []
+        extra += ["--fullcover"] if fullcover else []
         with mock.patch.object(subprocess, "Popen",
                                lambda cmd, **kw: real([sys.executable, str(script), *cmd[1:]], **kw)):
             self.engine = ProcessEngine("basalt", extra)
