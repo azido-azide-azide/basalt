@@ -420,12 +420,14 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceTurn
                                 drained = True
                         except EngineDied as e:
                             finish = "error"
+                            st["err_msg"] = f"engine died: {e}"
                             self._say_died(e)
                             raise
                         except ValueError as e:             # the engine's ERR line
                             finish = "error"
                             if isinstance(e, KvRoomRefused):
                                 kv_refused = "admit"
+                            st["err_msg"] = str(e)
                             print(f"[server] error: engine reported {e}", flush=True)
                             raise
                         except GeneratorExit:               # the client went away
@@ -436,6 +438,7 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceTurn
                                 gen.close()             # STOP and drain to this request's DONE under the fifo
                             except EngineSilent as e:   # the STOP was never acknowledged
                                 finish = "error"
+                                st["err_msg"] = f"engine went silent: its STOP was never acknowledged ({e})"
                                 self._say_died(e)
                                 if not leaving and not cancel.is_set():
                                     raise
@@ -452,6 +455,7 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceTurn
                                 kv_refused = "grow"
                             err = (KV_GROW_ERR if run_last.get("finish") == "room" else
                                    "the grammar allowed no token to continue the reply; the engine log has the state")
+                            st["err_msg"] = err
                             print(f"[server] error: engine reported {err}", flush=True)
                             raise EngineError(err)
                         if reused0 is None and isinstance(run_last, dict) and run_last is not engine_last0 \
@@ -580,11 +584,14 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceTurn
                         quoted = False                  # one continuation per marker, not one per pass
                     if cancel.is_set():
                         finish = "cancel"
+                        st["err_msg"] = st.get("err_msg") or "cancelled by the client"
                     elif finish == "length" and not (pass_hit_cap or room_exhausted) and self.stopping.is_set():
                         finish = "error"                # the engine's QUIT ended the reply short of its cap
+                        st["err_msg"] = "the server is stopping"
                         raise EngineDied("the server is stopping")
                 except GeneratorExit:                  # client disconnected
                     finish = "disconnect"
+                    st["err_msg"] = "client disconnected before the reply ended"
                     raise
                 finally:
                     if live is not None:            # generation is over: answer now hears "finished" from here on
