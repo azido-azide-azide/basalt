@@ -138,6 +138,7 @@ class ServiceFinish:
             **({"gpu": self.pool_gpu} if self.pool_gpu is not None else {}),
             "id": f"r_{account.requests_done:04d}", "path": path, "slot": self._slot_of(st),
             "time": started, "duration_s": round(now_done - started, 1), "finish": finish,
+            "error_msg": (st.get("err_msg") if finish != "stop" else None),
             "prompt_tokens": seen, "reused": last.get("reused"), "output_tokens": n,
             "prompt_ms": last.get("prompt_ms"),
             "decode_tok_s": round(last["generated"] / (last["decode_ms"] / 1000), 1)
