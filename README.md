@@ -16,6 +16,8 @@ Upstream, plus the changes one deployment runs on top of it:
   the decode and prefill rates stands beside the Best (the hero figures' tooltips and the Requests panel),
   over best's own gates, and the log level filter counts every level over the server's lifetime and reads a
   level's newest lines through `/api/logs?level=`, so boot-time lines show up although no client kept them.
+- **Monitor brand link** (`serve/web/monitor.html`, `serve/web/app.css`): the Basalt mark and wordmark in the
+  `/api-monitor` header link back to the main dashboard, beside the existing Back to Basalt button.
 - **`dash/`**: a second, always-up observer with its own small server, so the panels and the request history
   survive an engine restart, with an optional `--api-key` gate on its data endpoints.
 - **`"vision-threads": N`** (`serve/config.py`, `serve/engine/vision.py`, `serve/server.py`): a model key that
@@ -30,8 +32,6 @@ Synced to upstream main at `1214cbd2` (v0.6.0, 2026-11-28). The BF16 PLE rows th
 0.3.1 ([#185](https://github.com/jesdga95/basalt/pull/185)), and this rig's community runs now live upstream in
 `docs/community/benchmarks.json`, so neither is carried here any more.
 
-
-Basalt is a local inference engine for large language models: **Qwen3.8-Flash-Next**, **DeepSeek-V4.1-Flash**, **Qwen3.8-27B**, **Hy4-flash**, **Inkling 2 Mini** and **ERNIE-5.5-Flash**. It runs
 
 Basalt is a local inference engine for large language models: **Qwen3.8-Flash-Next**, **DeepSeek-V4.1-Flash**, **Qwen3.8-27B**, **Hy4-flash**, **Inkling 2 Mini**, **ERNIE-5.5-Flash** and **Gemma 4**. It runs
 on an NVIDIA Blackwell GPU (sm_120) on Linux and Windows x64, and on the DGX Spark (GB10, Arm64), with what does not fit in VRAM
