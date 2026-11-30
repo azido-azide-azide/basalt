@@ -18,6 +18,9 @@ Upstream, plus the changes one deployment runs on top of it:
   level's newest lines through `/api/logs?level=`, so boot-time lines show up although no client kept them.
 - **Monitor brand link** (`serve/web/monitor.html`, `serve/web/app.css`): the Basalt mark and wordmark in the
   `/api-monitor` header link back to the main dashboard, beside the existing Back to Basalt button.
+- **VRAM bar without a breakdown** (`serve/web/app.js`): a GPU card whose metrics carry no component split
+  still draws the labelled VRAM bar ("In use" + "Free"), so its graphs keep their column height instead of
+  stretching and dropping the bar beside a peer that has one.
 - **`dash/`**: a second, always-up observer with its own small server, so the panels and the request history
   survive an engine restart, with an optional `--api-key` gate on its data endpoints.
 - **`"vision-threads": N`** (`serve/config.py`, `serve/engine/vision.py`, `serve/server.py`): a model key that
