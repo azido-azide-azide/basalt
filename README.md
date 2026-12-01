@@ -31,7 +31,7 @@ Upstream, plus the changes one deployment runs on top of it:
 
 Nothing else is changed.
 
-Synced to upstream main at `18385c49` (v0.6.0+, 2026-11-30). The BF16 PLE rows this fork pioneered shipped upstream in
+Synced to upstream main at `ccd0144d` (v0.6.0+, 2026-12-01). The BF16 PLE rows this fork pioneered shipped upstream in
 0.3.1 ([#185](https://github.com/jesdga95/basalt/pull/185)), and this rig's community runs now live upstream in
 `docs/community/benchmarks.json`, so neither is carried here any more.
 
