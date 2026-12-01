@@ -193,6 +193,11 @@ REQUEST_ERRS = ("prompt (", "bad request:", "sampling ", "logit_bias:", "grammar
                 "a token id is outside the vocabulary", "this engine was started without --vision",
                 "the prompt cannot end in an image")
 
+# The image M-RoPE table guard of src/models/qwen4exp/serve/qfn_image.cpp, verbatim: it refuses the table switch
+# while another batch slot decodes, and it is idle when it refuses (the engine says no DONE follows). A request it
+# refused that streamed nothing is therefore safe to send again once the sibling ends: generate_batched does that.
+MROPE_SWITCH_GUARD = "cannot switch image M-RoPE table while another batch slot is actively decoding"
+
 
 def request_err(err: str, shown: str | None = None) -> ValueError:
     """The exception for a request's ERR text, raised with `shown` when given: ValueError when the request caused it,
@@ -1211,6 +1216,9 @@ class ProcessEngine:
 
     YIELDS_MAX = 2   # times one prompt read may give way to a shorter waiting one
 
+    MROPE_RETRY_MAX = 5   # times a request the image M-RoPE table guard refused is dispatched again
+    MROPE_RETRY_S = 0.4   # ... and the wait between dispatches: the sibling decode lasts seconds
+
     def _take_control(self, cancel, plen: int, after_epoch: int | None = None):
         """Wait for the control lines, yielding None heartbeats; False when cancelled. `after_epoch`: let requests
         already waiting go first."""
@@ -1272,7 +1280,9 @@ class ProcessEngine:
         """--batch: run solo (GEN) while alone, move to a batch slot (BGEN) when others arrive, and return to solo
         when left alone. Prompt reads and admissions take the control lines one at a time; a long read may give way
         to a much shorter waiting one (BYIELD). An early-leaving consumer is STOPped/BSTOPped and drained. The prompt
-        goes to the engine once, as a text it tokenizes or as ids, and every run of the request names it by handle."""
+        goes to the engine once, as a text it tokenizes or as ids, and every run of the request names it by handle.
+        A dispatch the image M-RoPE table guard refused (MROPE_SWITCH_GUARD) is sent again: the engine is idle then
+        and the request has streamed nothing, so re-dispatching costs a wait, not a double hold or a lost token."""
         if not self.alive():
             raise EngineDied("the engine is unavailable; this request was not sent")
         self.progress = None
@@ -1284,13 +1294,39 @@ class ProcessEngine:
             if isinstance(ids, PromptText):     # counted: an over-long prompt is refused here, before the stream starts
                 max_new = ids.settle(n, int(max_new), self.max_context)
                 yield None
-            yield from self._generate_batched(ids, held, n, max_new, sampling, cancel, embeddings, session, stop_soon)
+            for attempt in range(self.MROPE_RETRY_MAX + 1):
+                streamed = [0]                  # tokens this dispatch handed on: only one that streamed none is retried
+                try:
+                    yield from self._tally_tokens(self._generate_batched(
+                        ids, held, n, max_new, sampling, cancel, embeddings, session, stop_soon), streamed)
+                    break
+                except EngineError as e:
+                    if (str(e) != MROPE_SWITCH_GUARD or streamed[0] or cancel.is_set()
+                            or attempt >= self.MROPE_RETRY_MAX):
+                        raise                   # every other engine error ends the request as it always did
+                    print(f"[server] warning: the engine refused the request beside a decoding slot: {e}; "
+                          f"dispatching it again (try {attempt + 1} of {self.MROPE_RETRY_MAX})", flush=True)
+                    cancel.wait(self.MROPE_RETRY_S)     # the sibling decode lasts seconds; a client that left stops here
+                    if cancel.is_set():
+                        raise
+                    if held["gen"] == self.gen and self.alive():
+                        # the engine's prompt holds are bounded: free ours and hold it again before asking (the BWAIT way)
+                        self._send(f"PFREE {held['handle']}")
+                        held["handle"], _ = self._hold_prompt(ids, embeddings)
         finally:
             if held["gen"] == self.gen and self.alive():
                 try:
                     self._send(f"PFREE {held['handle']}")       # the engine drops the held prompt
                 except EngineDied:
                     pass
+
+    @staticmethod
+    def _tally_tokens(gen, streamed: list[int]):
+        """Hand the dispatch's tokens to the consumer, counting the ones it streamed (`streamed`: one cell)."""
+        for tok in gen:
+            if tok is not None:
+                streamed[0] += 1
+            yield tok
 
     def _generate_batched(self, ids, held, n, max_new, sampling, cancel, embeddings, session, stop_soon):
         keys = self.sampling_keys(sampling or {})
