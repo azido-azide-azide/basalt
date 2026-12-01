@@ -66,6 +66,7 @@ struct Context {
     std::string& err;
     double& main_link_gbps;
     double peer_link_gbps;
+    const uint64_t& cuda0_fixed_bytes;   // the start counted every fixed byte of it (weights.cpp)
     basalt::core::ModelGeometry& g;
     int64_t& K;
     std::vector<std::pair<int32_t, int32_t>>& profile;
