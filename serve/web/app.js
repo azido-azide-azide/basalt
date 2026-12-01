@@ -983,7 +983,7 @@ function shortLog(msg) {
 }
 const logEl = $("#log"), MAXLOG = 400;
 let logCount = 0, warnCount = 0, follow = true;
-let logBuf = [], logLevels = null, logTab = sessionStorage.getItem("basalt.logtab") || "all";
+let logBuf = [], logLevels = null, logTab = storeGet("basalt.logtab") || "all";
 let logWin = null, logWinMax = 0;      // the open level's newest lines, fetched from the server's whole ring
 const logShown = e => logTab === "all" || e.lvl === logTab;
 const srcTag = s => s === "srv" ? BTI18N.t('ui.server') : s === "eng" ? BTI18N.t('ui.engine') : s;
@@ -1053,7 +1053,7 @@ logEl.addEventListener("scroll", () => { follow = logEl.scrollHeight - logEl.scr
 $("#jump").onclick = () => { follow = true; logEl.scrollTop = logEl.scrollHeight; $("#jump").hidden = true; };
 $("#lfilter").addEventListener("click", e => {
   const b = e.target.closest("button[data-f]"); if (!b || b.dataset.f === logTab) return;
-  logTab = b.dataset.f; try { sessionStorage.setItem("basalt.logtab", logTab); } catch (err) { /* private mode */ }
+  logTab = b.dataset.f; storeSet("basalt.logtab", logTab);
   showLogs();
 });
 function clearLog(note) {
