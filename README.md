@@ -21,6 +21,11 @@ Upstream, plus the changes one deployment runs on top of it:
 - **VRAM bar without a breakdown** (`serve/web/app.js`): a GPU card whose metrics carry no component split
   still draws the labelled VRAM bar ("In use" + "Free"), so its graphs keep their column height instead of
   stretching and dropping the bar beside a peer that has one.
+- **Bar splits** (`src/`, `serve/engine/console.py`, `serve/telemetry.py`, `serve/web/app.js`): when the
+  metrics do carry a split, the VRAM bar segments into experts, KV, the card's fixed weights and the CUDA
+  context (the engine reports each card's fixed weight bytes as a sixth field of the `cards=` line), the RAM
+  bar into experts, cache, the kernel and the apps around them; every label always draws, sliding out of its
+  neighbour instead of being hidden.
 - **`dash/`**: a second, always-up observer with its own small server, so the panels and the request history
   survive an engine restart, with an optional `--api-key` gate on its data endpoints.
 - **`"vision-threads": N`** (`serve/config.py`, `serve/engine/vision.py`, `serve/server.py`): a model key that
@@ -31,7 +36,7 @@ Upstream, plus the changes one deployment runs on top of it:
 
 Nothing else is changed.
 
-Synced to upstream main at `18385c49` (v0.6.0+, 2026-11-30). The BF16 PLE rows this fork pioneered shipped upstream in
+Synced to upstream main at `c4556f21` (v0.6.0+, 2026-12-01). The BF16 PLE rows this fork pioneered shipped upstream in
 0.3.1 ([#185](https://github.com/jesdga95/basalt/pull/185)), and this rig's community runs now live upstream in
 `docs/community/benchmarks.json`, so neither is carried here any more.
 
