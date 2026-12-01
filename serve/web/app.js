@@ -746,11 +746,8 @@ function labelledBar(parts, T, px) {
 const VP = [["experts", BTI18N.t('ui.experts'), "var(--t-vram)"], ["kv", "KV", "var(--glass)"], ["other", BTI18N.t('ui.other'), "var(--fg-2)"]];
 function vramSplit(g, px) {
   const v = g.vram_parts, T = g.mem_total || 1;
-  // always draw the labelled bar: the label row is part of the column's height, so a card without
-  // a component breakdown must not stretch its graphs and drop its VRAM bar relative to its peer
-  const parts = (v ? VP.filter(p => v[p[0]] > 0).map(p => [p[1], p[2], v[p[0]]])
-                   : [["In use", "var(--fg-2)", g.mem_used || 0]])
-    .concat([[BTI18N.t('hardware.free'), "var(--basalt-800)", Math.max(0, T - g.mem_used)]]);
+  if (!v) return bar(g.mem_used / T);
+  const parts = VP.filter(p => v[p[0]] > 0).map(p => [p[1], p[2], v[p[0]]]).concat([[BTI18N.t('hardware.free'), "var(--basalt-800)", Math.max(0, T - g.mem_used)]]);
   return labelledBar(parts, T, px);
 }
 const mb = v => num(v) ? v >= 1000 ? `${(v / 1000).toFixed(1)} GB/s` : `${Math.round(v)} MB/s` : "-";
