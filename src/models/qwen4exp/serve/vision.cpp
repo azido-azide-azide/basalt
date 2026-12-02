@@ -146,7 +146,8 @@ void QfnRuntime::enc_command(const std::string& cmd) {
     if (cudaDeviceSynchronize() != cudaSuccess) { reply_err(std::string("device: ") + cudaGetErrorString(cudaGetLastError())); return; }
     PfPart& p = pf_parts[0];
     if (!p.lent.empty()) { reply_err("a prompt's loan is still out"); return; }
-    const int64_t k = serve_loans::cache_slots_for(*p.cache, vis_enc.arena_bytes(tokens));
+    const size_t arena = vis_enc.arena_bytes(tokens);
+    int64_t k = serve_loans::cache_slots_for(*p.cache, arena);
     // the room: the cache's tail down to the first slot whose expert has no RAM copy to refill it from (never
     // less than the prompt path's loan region, which always has one)
     auto lendable = [&]() -> int64_t {
@@ -166,7 +167,9 @@ void QfnRuntime::enc_command(const std::string& cmd) {
     // maps that VRAM again; the sessions take cells back on demand after the encode
     int64_t kv_given = 0;
     if (k > room && kv_floor > 0 &&
-        !kv_give_back((int64_t) live.size(), nullptr, -1, [&] { room = lendable(); return k <= room; }, kv_given, e)) {
+        !kv_give_back((int64_t) live.size(), nullptr, -1,
+                      [&] { k = serve_loans::cache_slots_for(*p.cache, arena);   // the cache grew: re-price
+                            room = lendable(); return k <= room; }, kv_given, e)) {
         reply_err(e);
         return;
     }
