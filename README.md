@@ -4,10 +4,6 @@
 
 Upstream, plus the changes one deployment runs on top of it:
 
-- **A shared arena on hugetlbfs** (`src/platform/memory.cpp`): `--shared-expert-arena` takes a file on a
-  huge-page mount, not only `/dev/shm`. The file is truncated to a multiple of the huge page and its header
-  is reached through the mapping, since hugetlbfs accepts neither an unrounded `ftruncate` nor `read`/`write`;
-  a size mismatch is then told by the header, naming the size it wanted.
 - **`--load-threads N`** (`src/models/qwen4exp/flags.cpp`, `src/models/qwen4exp/load/sources.cpp`,
   `docs/configuration/index.md`): the thread count of the start-up arena read. Upstream hardcodes 6 at the
   call site; this fork runs 16. A flag and a config entry, so it follows `CONTRIBUTING.md` (no
