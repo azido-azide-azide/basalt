@@ -29,15 +29,14 @@ Upstream, plus the changes one deployment runs on top of it:
 - **Chat slot affinity** (`serve/handler.py`, `serve/engine/process.py`): a multi-turn chat that names no
   session identifies itself by its first user message, so a client that resends the whole history keeps one
   slot even when a turn's re-rendered prompt matches none of the held K/V.
-- **Vision arena re-price** (`src/models/qwen4exp/serve/vision.cpp`): the encoder's expert-cache loan is
-  re-priced inside the elastic-KV give-back's stop predicate, so the refusal and the loan region both see
-  the cache the give-back left instead of a stale count from before it grew.
 
 Nothing else is changed.
 
-Synced to upstream main at `fcb2e1ae` (v0.6.2+, 2026-12-02). The BF16 PLE rows this fork pioneered shipped upstream in
-0.3.1 ([#185](https://github.com/jesdga95/basalt/pull/185)), and this rig's community runs now live upstream in
-`docs/community/benchmarks.json`, so neither is carried here any more.
+Synced to upstream `main` at `22d2323f` (2026-12-05) — the `qwen4-35b` branch that carried Qwen4-35B-A3B's
+shape and the KV/verify fixes its packs demand has merged, so this roll re-pins to main. This fork's vision arena re-price retired with the elastic-KV give-back it guarded: the
+continuous-batching rebuild (`QfnEngine`) no longer has that path. The BF16 PLE rows this fork pioneered shipped
+upstream in 0.3.1 ([#185](https://github.com/jesdga95/basalt/pull/185)), and this rig's community runs now live
+upstream in `docs/community/benchmarks.json`, so neither is carried here any more.
 
 
 Basalt is a local inference engine for large language models: **Qwen3.8-Flash-Next**, **DeepSeek-V4.1-Flash**, **Qwen3.8-27B**, **Qwen3.6-35B-A3B**, **Hy4-flash**, **Inkling 2 Mini**, **ERNIE-5.5-Flash**, **Gemma 4** and **GLM-5.3-Flash**. It runs
