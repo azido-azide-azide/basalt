@@ -417,17 +417,14 @@ document.addEventListener("keydown", e => {
 $("#ticker").addEventListener("click", () => setTab("logs"));
 function drawTabs(live, reqs, slots, total, G) {
   const n = live.queued || 0, active = slots.filter(s => s.is_processing).length;
-  // the logs badge names the MOST SEVERE level it holds: errors red over warnings yellow, else the plain line count
-  const [logsN, logsCls, logsWord] = logBadge();
   // while a slot runs, busy over all; otherwise the slot count, in grey
   const T = [["req", "Requests", n ? `${n} queued` : reqs.length ? String(reqs.length) : "", n ? "hot" : ""],
     ["slots", "Slots", active ? (total > 1 ? `${active} of ${total}` : "1 active") : total > 1 ? "" : "1 slot", active ? "hot" : ""],
     ["hw", "Hardware", G.length ? `${G.length} GPU${G.length === 1 ? "" : "s"}` : "", ""],
-    ["logs", "Logs", logsN ? `${fmt(logsN)} ${logsWord === "error" ? "err" : "warn"}` : logCount ? fmt(logCount) : "", logsCls]];
+    ["logs", "Logs", warnCount ? `${warnCount} warn` : logCount ? fmt(logCount) : "", warnCount ? "warn" : ""]];
   html($("#tabs"), T.map(t => `<button type="button" role="tab" data-t="${t[0]}" aria-selected="${t[0] === tab}">`
     + `<span>${t[1]}</span>${t[2] ? `<em class="${t[3]}">${t[2]}</em>` : ""}</button>`).join(""));
-  $("#tabs").lastElementChild.title = `${fmt(logCount)} lines`
-    + (logsN ? `, ${fmt(logsN)} ${logsWord}${logsN === 1 ? "" : "s"}` : "");
+  $("#tabs").lastElementChild.title = `${fmt(logCount)} lines${warnCount ? `, ${warnCount} warning${warnCount === 1 ? "" : "s"}` : ""}`;
 }
 function drawPanes() {
   TABS.forEach(t => { $(`#p-${t}`).hidden = t !== tab; });
@@ -645,11 +642,13 @@ function recordPrefill(M) {
 function prefillStrip(s) {
   const q = prefillHist.get(s.id) || new Map();
   const sec = Math.floor(Date.now() / 1000);
-  const a = Array.from({ length: 60 }, (_, j) => { const v = q.get(sec - 59 + j); return num(v) ? v : null; });
-  const vals = a.filter(num);
-  const max = nice(Math.max(1000, ...vals));
+  // seconds without samples were seconds not reading: draw 0, not a gap, so the trace spans the whole window
+  // and drops to the baseline when prefill hands over to decode (Leon 12-05: "the line stops displaying")
+  const a = Array.from({ length: 60 }, (_, j) => { const v = q.get(sec - 59 + j); return num(v) ? v : 0; });
+  const nz = a.filter(v => v > 0);
+  const max = nice(Math.max(1000, ...nz));
   const y = v => 100 - 6 - Math.min(v, max) / max * 90;
-  const line = lines(a, y).map(p => poly(p, `stroke="${s.state === "prefill" ? "var(--accent)" : vals.length ? "var(--fg-2)" : "var(--fg-3)"}" stroke-width="1.4"`)).join("");
+  const line = lines(a, y).map(p => poly(p, `stroke="${s.state === "prefill" ? "var(--accent)" : nz.length ? "var(--fg-2)" : "var(--fg-3)"}" stroke-width="1.4"`)).join("");
   return `<div class="strip"><div class="sh"><span>Prefill · last 60 s · ${tick(max)} max</span></div>`
     + `<div class="sc"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}${line}</svg>`
     + `<span class="tk">${tick(max)}</span><span class="tk mid">${tick(max / 2)}</span><span class="tk zero">0</span></div></div>`;
@@ -1111,10 +1110,6 @@ let logCount = 0, warnCount = 0, follow = true;
 let logBuf = [], logLevels = null, logTab = storeGet("basalt.logtab") || "all";
 let logWin = null, logWinMax = 0;      // the open level's newest lines, fetched from the server's whole ring
 const logShown = e => logTab === "all" || e.lvl === logTab;
-function logBadge() {                   // the tab badge's severity pick, from the server's lifetime counts:
-  const err = (logLevels && logLevels.err) || 0, warn = (logLevels && logLevels.warn) || 0;
-  return err ? [err, "err", "error"] : warn ? [warn, "warn", "warning"] : [0, "", ""];
-}
 const srcTag = s => s === "srv" ? "server" : s === "eng" ? "engine" : s;
 function lineEl(e) {
   const d = document.createElement("div");
@@ -1259,7 +1254,7 @@ const connectLogs = stream(() => "api/logs/stream" + (lastLog === null ? "" :
 async function pollLevels() {
   try {
     const r = await get("api/logs?after=9e18&limit=1");
-    if (r.levels) { logLevels = r.levels; drawLFilter(); draw(); }   // draw's !M guard keeps a pre-state poll quiet
+    if (r.levels) { logLevels = r.levels; drawLFilter(); }
   } catch (e) { /* the state stream reports the connection */ }
   setTimeout(pollLevels, 2000);
 }
