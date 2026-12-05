@@ -417,14 +417,17 @@ document.addEventListener("keydown", e => {
 $("#ticker").addEventListener("click", () => setTab("logs"));
 function drawTabs(live, reqs, slots, total, G) {
   const n = live.queued || 0, active = slots.filter(s => s.is_processing).length;
+  // the logs badge names the MOST SEVERE level it holds: errors red over warnings yellow, else the plain line count
+  const [logsN, logsCls, logsWord] = logBadge();
   // while a slot runs, busy over all; otherwise the slot count, in grey
   const T = [["req", "Requests", n ? `${n} queued` : reqs.length ? String(reqs.length) : "", n ? "hot" : ""],
     ["slots", "Slots", active ? (total > 1 ? `${active} of ${total}` : "1 active") : total > 1 ? "" : "1 slot", active ? "hot" : ""],
     ["hw", "Hardware", G.length ? `${G.length} GPU${G.length === 1 ? "" : "s"}` : "", ""],
-    ["logs", "Logs", warnCount ? `${warnCount} warn` : logCount ? fmt(logCount) : "", warnCount ? "warn" : ""]];
+    ["logs", "Logs", logsN ? `${fmt(logsN)} ${logsWord === "error" ? "err" : "warn"}` : logCount ? fmt(logCount) : "", logsCls]];
   html($("#tabs"), T.map(t => `<button type="button" role="tab" data-t="${t[0]}" aria-selected="${t[0] === tab}">`
     + `<span>${t[1]}</span>${t[2] ? `<em class="${t[3]}">${t[2]}</em>` : ""}</button>`).join(""));
-  $("#tabs").lastElementChild.title = `${fmt(logCount)} lines${warnCount ? `, ${warnCount} warning${warnCount === 1 ? "" : "s"}` : ""}`;
+  $("#tabs").lastElementChild.title = `${fmt(logCount)} lines`
+    + (logsN ? `, ${fmt(logsN)} ${logsWord}${logsN === 1 ? "" : "s"}` : "");
 }
 function drawPanes() {
   TABS.forEach(t => { $(`#p-${t}`).hidden = t !== tab; });
@@ -1108,6 +1111,10 @@ let logCount = 0, warnCount = 0, follow = true;
 let logBuf = [], logLevels = null, logTab = storeGet("basalt.logtab") || "all";
 let logWin = null, logWinMax = 0;      // the open level's newest lines, fetched from the server's whole ring
 const logShown = e => logTab === "all" || e.lvl === logTab;
+function logBadge() {                   // the tab badge's severity pick, from the server's lifetime counts:
+  const err = (logLevels && logLevels.err) || 0, warn = (logLevels && logLevels.warn) || 0;
+  return err ? [err, "err", "error"] : warn ? [warn, "warn", "warning"] : [0, "", ""];
+}
 const srcTag = s => s === "srv" ? "server" : s === "eng" ? "engine" : s;
 function lineEl(e) {
   const d = document.createElement("div");
@@ -1252,7 +1259,7 @@ const connectLogs = stream(() => "api/logs/stream" + (lastLog === null ? "" :
 async function pollLevels() {
   try {
     const r = await get("api/logs?after=9e18&limit=1");
-    if (r.levels) { logLevels = r.levels; drawLFilter(); }
+    if (r.levels) { logLevels = r.levels; drawLFilter(); draw(); }   // draw's !M guard keeps a pre-state poll quiet
   } catch (e) { /* the state stream reports the connection */ }
   setTimeout(pollLevels, 2000);
 }
