@@ -185,7 +185,7 @@ function drawHero(live, hist, reqs, best, slots, total) {
 }
 
 /* ---- modal: one overlay, reused by the error view and the rate distributions (Leon 11-25) ---- */
-let modalEl = null, onKey = null;
+let modalEl = null, onKey = null, slotModal = null;   // slotModal: which slot an open popup shows, so the Slots tab repaints it live
 function openModal(titleHtml, bodyHtml, tone) {
   closeModal();
   modalEl = document.createElement("div");
@@ -200,7 +200,7 @@ function openModal(titleHtml, bodyHtml, tone) {
 }
 function closeModal() {
   if (!modalEl) return;
-  modalEl.remove(); modalEl = null;
+  modalEl.remove(); modalEl = null; slotModal = null;
   if (onKey) { document.removeEventListener("keydown", onKey); onKey = null; }
 }
 
@@ -584,21 +584,35 @@ function drawSlots(all, allSeries, reqs, total) {
   const want = { draft, hit, cols: `repeat(${2 + draft + hit}, minmax(0, 1fr))${size === "full" ? " minmax(0, 1.3fr)" : ""}` };
   slotsLast = { slots, series, reqs, want, max };
   html($("#p-slots"), `<div class="scards n${n}">${slots.map(s => slotCard(s, series[s.id], reqs, max, size, want)).join("")}</div>`);
+  if (slotModal != null) {   // an open slot popup rides the same tick as the cards: figures, rows and the strip stay live
+    const pop = document.querySelector(".modal .secfull");
+    if (!pop) slotModal = null;
+    else {
+      const s = slots.find(x => x.id === slotModal);
+      if (s) { const P = slotPopup(s, slotsLast); pop.outerHTML = P.html;
+        const hd = document.querySelector(".modal .mhd span"); if (hd) hd.innerHTML = P.title; }
+    }
+  }
 }
 // a slot card's column opens the popup that holds the whole slot at its full density, strip included (Leon 12-05)
 $("#p-slots").addEventListener("click", e => {
   const sec = e.target.closest("section[data-sec]"); if (!sec) return;
   const card = sec.closest(".scard[data-slot]"); if (!card || !slotsLast) return;
   const s = slotsLast.slots[+card.dataset.slot]; if (!s) return;
-  const { slots, series, reqs, want, max } = slotsLast;
-  const X = slotSections(s, series[s.id] || [], reqs, "full");
-  const cols = `repeat(${2 + (want.draft ? 1 : 0) + (want.hit ? 1 : 0)}, minmax(0, 1fr)) minmax(0, 1.3fr)`;
-  const body = X.request + X.context + (want.draft ? X.drafting : "") + (want.hit ? X.experts : "");
-  const api = API[s.api] || s.api;
-  openModal(`Slot ${s.id + 1} · ${slotWord(s)}${api ? ` \u00b7 ${esc(api)}` : ""}`,
-    `<div class="scard full secfull"><div class="secs" style="--secs:${cols}">${body}</div>${slotStrip(s, series[s.id] || [], max)}</div>`);
+  const P = slotPopup(s, slotsLast);
+  openModal(P.title, P.html);
+  slotModal = s.id;
   const mb = document.querySelector(".modal .mbox"); if (mb) mb.classList.add("wide");
 });
+// the popup's whole-card view, built from the last drawn data; drawSlots calls it too, so an open popup is live
+function slotPopup(s, D) {
+  const X = slotSections(s, D.series[s.id] || [], D.reqs, "full");
+  const cols = `repeat(${2 + (D.want.draft ? 1 : 0) + (D.want.hit ? 1 : 0)}, minmax(0, 1fr)) minmax(0, 1.3fr)`;
+  const body = X.request + X.context + (D.want.draft ? X.drafting : "") + (D.want.hit ? X.experts : "");
+  const api = API[s.api] || s.api;
+  return { title: `Slot ${s.id + 1} · ${slotWord(s)}${api ? ` · ${esc(api)}` : ""}`,
+           html: `<div class="scard full secfull"><div class="secs" style="--secs:${cols}">${body}</div>${slotStrip(s, D.series[s.id] || [], D.max)}</div>` };
+}
 
 /* ---- Requests: queue and history | tokens per request | last and best, cache | totals ---- */
 function requestsPane(live, reqs, multi) {
