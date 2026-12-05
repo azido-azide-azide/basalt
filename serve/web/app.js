@@ -409,7 +409,7 @@ function drawPanes() {
   if (tab === "logs" && follow) logEl.scrollTop = logEl.scrollHeight;   // a hidden log cannot scroll; catch up when shown
 }
 
-/* ---- Slots: 1 slot is one card across the panel, 2 side by side, 4 a 2x2 grid; past 4, two columns of compact rows ---- */
+/* ---- Slots: 1 slot is one card across the panel, 2 side by side, 3 across with the sections in two stacked bands, 4 a 2x2 grid; past 4, two columns of compact rows ---- */
 const link = g => num(g.pcie_gen_max ?? g.pcie_gen) ? `Gen${g.pcie_gen_max ?? g.pcie_gen}${num(g.pcie_width) ? ` x${g.pcie_width}` : ""}` : "";
 const bar = f => `<div class="bar4"><i style="width:${(clamp(f || 0, 0, 1) * 100).toFixed(1)}%"></i></div>`;
 const kc = n => n >= 1e6 ? `${n / 1048576 >= 10 ? Math.round(n / 1048576) : +(n / 1048576).toFixed(1)}M` : kt(n).replace("k", "K");
@@ -496,7 +496,7 @@ function slotSections(slot, series, reqs, size) {
       ["Tokens / step", num(s.draft_len) && acc != null ? (1 + s.draft_len * acc / 100).toFixed(2) : "-"], ["Rejected", num(s.drafts_offered) ? fmt(s.drafts_offered - s.drafts_accepted) : "-"]]) + `</section>`;
   const tiers = hit ? [["var(--t-vram)", hit.vram], ["var(--t-peer)", hit.peer || 0], ["var(--t-cpu)", hit.cpu]] : null;
   const experts = !hit ? "" : `<section>${head("Expert lookups", `<b>${pct(hit.vram)}</b><span class="u"> in VRAM</span>`)}`
-    + `<div class="vis grow">${size === "quarter" ? seg(tiers) : cellBlock(tiers)}</div>`
+    + `<div class="vis grow">${size === "quarter" || size === "third" ? seg(tiers) : cellBlock(tiers)}</div>`
     + kvs([hit.peer != null ? ["Peer card", pct(hit.peer)] : null, ["Lookups", per(hit.lookups_s)],
       hit.peer != null ? ["Over PCIe", per(hit.peer_s)] : null, ["From RAM", per(hit.ram_s)]]) + `</section>`;
   const H = mine(reqs, s).slice(0, 6);
@@ -537,7 +537,7 @@ function slotCard(s, series, reqs, max, size, want) {
 }
 // no slot is up (no model, a load, sleep): the cards' layout, quiet
 function slotsDown(total) {
-  const n = Math.min(Math.max(1, total), 4), size = n === 1 ? "full" : n === 2 ? "half" : "quarter";
+  const n = Math.min(Math.max(1, total), 4), size = n === 1 ? "full" : n === 2 ? "half" : n === 3 ? "third" : "quarter";
   const card = k => `<article class="scard ${size} idle"><header><b>Slot ${k + 1}</b></header><div class="secs" style="--secs:repeat(2, minmax(0, 1fr))">`
     + `<section><h4>Last request</h4><div class="xl">-<small>tok/s</small></div></section>`
     + `<section><h4>Context</h4><div class="big"><b>-</b></div><div class="vis">${seg([])}</div></section></div></article>`;
@@ -553,7 +553,7 @@ function drawSlots(all, allSeries, reqs, total) {
   if (n > 4) return html($("#p-slots"), slotRows(slots, series));
   // the strips' axis covers each card's number too, so an idle strip's axis is not under it
   const shown = slots.map(s => s.is_processing ? s.tok_s : (mine(reqs, s)[0] || {}).decode_tok_s).filter(num);
-  const max = nice(Math.max(20, ...shown, ...series.flatMap(a => a.filter(num)))), size = n === 1 ? "full" : n === 2 ? "half" : "quarter";
+  const max = nice(Math.max(20, ...shown, ...series.flatMap(a => a.filter(num)))), size = n === 1 ? "full" : n === 2 ? "half" : n === 3 ? "third" : "quarter";
   // one column per section any slot shows
   const draft = slots.some(drafts), hit = slots.some(s => s.hit != null);
   const want = { draft, hit, cols: `repeat(${2 + draft + hit}, minmax(0, 1fr))${size === "full" ? " minmax(0, 1.3fr)" : ""}` };
