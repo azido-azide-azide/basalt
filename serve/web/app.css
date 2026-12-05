@@ -102,7 +102,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100
 
 
 /* ---------- the hero: decode | prefill | experts. Two focal points: the decode number and the expert map ---------- */
-.hero { flex: 1 0 auto; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(380px, 470px); grid-template-rows: auto minmax(0, 1fr); column-gap: 72px; padding: 34px 0 30px; }
+.hero { flex: 1 1 auto; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(380px, 470px); grid-template-rows: auto minmax(0, 1fr); column-gap: 72px; padding: 34px 0 30px; }
 /* decode and prefill share two rows (head, chart) so the charts start and end level; the expert map spans both */
 .col.dec, .col.pc { grid-row: 1 / 3; display: grid; grid-template-rows: subgrid; }
 .col.exp { grid-row: 1 / 3; }
@@ -120,6 +120,17 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100
 .ch.big { height: auto; min-height: 120px; margin-top: 26px; }
 .ch svg { position: absolute; left: 0; top: 0; width: calc(100% - 34px); height: 100%; overflow: visible; }
 .ch .tk { position: absolute; right: 0; top: 0; font: 11px/1 var(--font-mono); color: var(--fg-3); }
+/* three y-axis guides on the big graphs: max top, half way, zero on the baseline (Leon 12-05) */
+.ch .tk.mid, .strip .sc .tk.mid { top: 50%; transform: translateY(-50%); }
+.strip .sh > span:first-child { flex: 1; }   /* the header line is just the legend now: no right label */
+.ch .tk.zero { top: auto; bottom: -2px; }
+.strip .sc .tk.zero { top: auto; bottom: 0; }   /* inside .sc the plot IS the box - bottom:0 is the baseline */
+.strip { position: relative; }
+.strip .sc { margin-right: 34px; }
+/* the guides belong to the plot, not the header: anchored inside .sc and hung in its reserved margin
+   (anchoring to .strip stacked the max label on the header line - cramped, Leon 12-05) */
+.strip .sc .tk { position: absolute; right: -32px; top: 0; font: 11px/1 var(--font-mono); color: var(--fg-3); }
+.scards .strip .tk.mid { display: none; }   /* short card strips: max and 0 carry the scale, mid crowds */
 .bar4 { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--basalt-800); overflow: hidden; }
 .bar4 i { display: block; height: 100%; border-radius: 2px; background: var(--fg-2); transition: width .6s ease; }
 .exp .k { margin-bottom: 16px; }
@@ -153,7 +164,11 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100
 .leg .dim { font-size: 13px; }
 
 /* ---------- the panel: tabs over a fixed-height body; its tables and the log scroll inside it ---------- */
-.panel { flex: none; height: 360px; display: flex; flex-direction: column; }   /* one height for every tab and state */
+.panel { flex: none; height: var(--panel-h, 360px); display: flex; flex-direction: column; }   /* the split grows it past 360; one height for every tab and state */
+/* the split grip between hero and panel: drag it to trade hero height for panel height; narrow windows keep the fixed panel */
+.split { flex: none; height: 13px; margin: -3px calc(var(--gut) * -1) 0; display: flex; align-items: center; justify-content: center; cursor: ns-resize; touch-action: none; }
+.split::before { content: ""; width: 40px; height: 3px; border-radius: 2px; background: var(--raised); transition: background .15s; }
+.split:hover::before, .split:focus-visible::before, .split.drag::before { background: var(--accent); }
 .tabs { flex: none; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); }
 #tabs { display: flex; gap: 2px; }
 .tabs button[data-t] { position: relative; display: flex; align-items: baseline; gap: 8px; padding: 13px 14px 12px; font: 500 14px/1 var(--font-sans); color: var(--fg-2); white-space: nowrap; transition: color .15s; }
@@ -172,7 +187,8 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100
 .jump { font: 500 13px/1.4 var(--font-sans); color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
 .jump:hover { text-decoration-thickness: 2px; filter: brightness(1.1); }
 .body { position: relative; flex: 1; min-height: 0; }
-.pane { position: absolute; inset: 0; overflow: auto; padding: 18px 0 20px; }
+/* the 14px right pad keeps the pane's text clear of its own vertical scrollbar (Leon 12-05) */
+.pane { position: absolute; inset: 0; overflow: auto; padding: 18px 14px 20px 0; }
 .pane h3 { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0 0 10px; font: 500 12px/1 var(--font-mono); color: var(--fg-2); text-transform: uppercase; letter-spacing: .1em; }
 .pane h3 span { text-transform: none; letter-spacing: 0; color: var(--fg-3); font-weight: 400; }
 .empty { padding: 20px 0; color: var(--fg-3); }
@@ -181,7 +197,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100
 .pane#p-req { overflow: hidden; padding-bottom: 0; }
 /* the queue and history scroll in their column; the chart takes the column's height; the two figure lists never scroll */
 .rq { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 220px 250px 250px; gap: 40px; }
-.rq > * { min-height: 0; overflow: auto; padding-bottom: 18px; }
+.rq > * { min-height: 0; overflow: auto; padding: 0 14px 18px 0; }
 .rq > .fixed { overflow: visible; padding-bottom: 0; }
 .rq .fixed .kv > div { padding: 3px 0; font-size: 13px; line-height: 18px; }
 .rq .fixed .kv dd { font-size: 13px; }
@@ -267,7 +283,8 @@ tr.live td { color: var(--accent); }
    spans the card's bottom: the slot's decode rate over 60 s, with tokens accepted per window as faint ticks. */
 .scards { height: 100%; display: grid; gap: 16px 48px; }
 .scards.n2 { grid-template-columns: 1fr 1fr; }
-.scards.n3, .scards.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: repeat(2, minmax(0, 1fr)); row-gap: 22px; }
+.scards.n3 { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); }
+.scards.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: repeat(2, minmax(0, 1fr)); row-gap: 22px; }
 .scard { min-height: 0; display: flex; flex-direction: column; }
 /* no slot up: the cards' layout, quiet */
 .sdown { height: 100%; display: flex; flex-direction: column; }
@@ -294,6 +311,10 @@ tr.live td { color: var(--accent); }
 .scard.quarter .secs { padding-top: 8px; }
 /* 4 slots: no strip; the sections sit centred in the card's height */
 .scard.quarter .secs { flex: 1; align-content: center; }
+/* 3 slots: cards across the panel one row deep; the sections flow two per band, bands stacked
+   (Last request + Context over Drafting + Expert lookups) - same wrap shape the narrow-screen rule gives the other sizes */
+.scard.third .secs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; padding-top: 8px; }
+.scard.third .xl { font-size: 22px; }
 .scard h4, .hw h4 { flex: none; display: flex; justify-content: space-between; gap: 8px; margin: 0; font: 500 12px/1.35 var(--font-mono); color: var(--fg-2); text-transform: uppercase; letter-spacing: .1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .scard h4 span, .hw h4 span { text-transform: none; letter-spacing: 0; color: var(--fg-3); font-weight: 400; }
 .scard .big { font: 400 12px/1.3 var(--font-mono); color: var(--fg-3); white-space: nowrap; }
@@ -320,18 +341,26 @@ tr.live td { color: var(--accent); }
 .kv.sm > div { padding: 1px 0; font-size: 12px; line-height: 17px; }
 .kv.sm > div > * { white-space: nowrap; }
 .kv.sm dd { font-size: 12px; }
-/* 4 slots: each section keeps its first two rows, under the figure, so the four cards fit the panel */
-.scard.quarter .kv.sm > div:nth-child(n+3) { display: none; }
+/* 4 slots (and 3 slots, whose full rows live in the click popup): each section keeps its first two rows, under the figure */
+.scard.quarter .kv.sm > div:nth-child(n+3), .scard.third .kv.sm > div:nth-child(n+3) { display: none; }
+.scard section[data-sec] { cursor: pointer; }
+.scard section[data-sec]:hover h4 { color: var(--fg); }
+.scard [data-slot-head] { cursor: pointer; }
+.scard [data-slot-head]:hover b { color: var(--accent); }   /* the slot name lights like the hot metric does */
+/* the slot popup: one full-size card, so the modal box takes the card's width and the strip its height */
+.mbox.wide { width: min(1160px, 94vw); max-width: 94vw; }   /* fixed, not fit-content: 3-digit tok/s used to stretch the box mid-decode */
+.secfull { height: min(560px, 68vh); }   /* room for both strips under the full section row */
 .scard.quarter header { padding-bottom: 6px; }
 .scard.half .kv.sm dt { overflow: hidden; text-overflow: ellipsis; }
 .pos { display: flex; align-items: flex-end; gap: 4px; height: 100%; }
 .pos i { flex: 1; min-height: 1px; background: var(--fg-3); border-radius: 2px 2px 0 0; transition: height .6s ease; }
-.strip { flex: 1 1 0; min-height: 30px; overflow: hidden; display: flex; flex-direction: column; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line-soft); }
+.strip { flex: 1 1 0; min-height: 44px; overflow: hidden; display: flex; flex-direction: column; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line-soft); }
 .strip .sh { flex: none; display: flex; justify-content: space-between; font: 400 11px/1.3 var(--font-mono); color: var(--fg-3); }
 .strip .sc { position: relative; flex: 1; min-height: 0; margin-top: 6px; }
 .strip .sc svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
 .scard.quarter .strip { margin-top: 8px; padding-top: 4px; }
 .scard.quarter .strip .sh { display: none; }
+.scard.quarter .strip .tk { display: none; }   /* axis guides only earn their space on the big graphs */
 table.mini { width: 100%; }
 table.mini th { padding: 0 8px 5px 0; font-size: 11px; }
 table.mini td.r, table.mini th.r { padding-right: 0; }
@@ -399,7 +428,7 @@ table.mini td { padding: 4px 8px 4px 0; font-size: 12px; line-height: 16px; bord
 /* Logs */
 .pane.logs { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
 .lstat { flex: none; padding: 12px 2px 0; font: 400 12px/1 var(--font-mono); color: var(--fg-3); }
-#log { flex: 1; min-height: 0; overflow: auto; padding: 12px 0; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px); mask-image: linear-gradient(to bottom, transparent 0, #000 14px); font: 400 14px/1.7 var(--font-mono); color: var(--fg-2); }
+#log { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px 12px 0; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px); mask-image: linear-gradient(to bottom, transparent 0, #000 14px); font: 400 14px/1.7 var(--font-mono); color: var(--fg-2); }
 #log > div { display: grid; grid-template-columns: 76px 60px minmax(0, 1fr); gap: 10px; padding: 0 4px; border-radius: 3px; }
 #log > div:hover { background: rgba(255, 255, 255, .025); }
 #log i { font-style: normal; color: var(--fg-3); }
@@ -433,6 +462,7 @@ a.tot { color: inherit; text-decoration: none; }
 @media (max-height: 760px), (max-width: 1180px) {
   body { height: auto; min-height: 100vh; }
   .panel { flex: none; height: 380px; }
+  .split { display: none; }
   .hero { flex: none; }
   .tail { position: sticky; bottom: 0; }
 }
@@ -443,7 +473,7 @@ a.tot { color: inherit; text-decoration: none; }
   .none { grid-column: 1 / -1; }
   .rq { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   .hw, .sl2, .scards.n2, .scards.n3, .scards.n4, .gpus.rich.n2, .gch3 { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  .scard.full .secs, .scard.half .secs, .scard.quarter .secs { grid-template-columns: 1fr 1fr; row-gap: 16px; }
+  .scard.full .secs, .scard.half .secs, .scard.third .secs, .scard.quarter .secs { grid-template-columns: 1fr 1fr; row-gap: 16px; }
   .scards, .hw, .gpus.rich, .gpu.one, .gpu.two { height: auto; }
 }
 @media (max-width: 760px) {
@@ -563,7 +593,7 @@ a.tot { color: inherit; text-decoration: none; }
 .mon-idx input:focus { outline: none; border-color: var(--basalt-500); }
 .mon-idx input::placeholder { color: var(--fg-3); }
 .mon-idx .tog em { font: 400 12px/1 var(--font-mono); font-style: normal; color: var(--fg-3); }
-.mon-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -8px 0 -12px; padding-bottom: 20px; }
+.mon-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -8px 0 -12px; padding: 0 8px 20px 0; }
 .mon-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; align-items: baseline; width: 100%; padding: 12px; border-radius: 8px; text-align: left; }
 .mon-row + .mon-row { margin-top: 2px; }
 .mon-row:hover { background: var(--surface); }
@@ -575,7 +605,7 @@ a.tot { color: inherit; text-decoration: none; }
 .mon-none { padding: 28px 12px; font: 400 13px/1.5 var(--font-sans); color: var(--fg-3); max-width: 46ch; }
 #empty { padding: 48px 0; }
 
-.mon-read { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.mon-read { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 14px; }
 .mon-page { display: grid; grid-template-columns: minmax(0, 760px) 190px; gap: 56px; padding: 30px 0 80px; }
 .mon-col { min-width: 0; }
 .mon-back { display: none; }
