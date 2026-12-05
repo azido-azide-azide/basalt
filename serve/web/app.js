@@ -605,27 +605,38 @@ $("#p-slots").addEventListener("click", e => {
   const mb = document.querySelector(".modal .mbox"); if (mb) mb.classList.add("wide");
 });
 // per-slot prefill traces, recorded client-side: the server keeps only one global prefill history (Leon 12-05).
-// the instantaneous read rate is the delta of a slot's prefill_done between state ticks, sampled into a 60-point ring.
+// one-second buckets: the delta of prefill_done while reading (capped - a cached prefix jumps through and
+// fakes 20k+ t/s), and on every prefill->decode flip the WHOLE read is backfilled as a band of
+// (prompt-reused)/prompt_ms per second - a 0.4 s prefill falls between two SSE ticks and would never show otherwise.
 const prefillHist = new Map(), prefillMark = new Map();
 function recordPrefill(M) {
-  const now = Date.now();
+  const now = Date.now(), sec = Math.floor(now / 1000);
   for (const s of M.slots || []) {
     const done = s.prefill_done || 0, m = prefillMark.get(s.id);
-    let v = null;
-    if (s.state === "prefill" && m && done > m.done && now > m.t + 150) v = (done - m.done) / ((now - m.t) / 1000);
-    prefillMark.set(s.id, { done, t: now });
-    const q = prefillHist.get(s.id) || [];
-    if (s.state === "prefill") q.push(v);
-    else if (!q.length || q[q.length - 1] !== null) q.push(null);
-    while (q.length > 60) q.shift();
-    prefillHist.set(s.id, q);
+    let q = prefillHist.get(s.id); if (!q) { q = new Map(); prefillHist.set(s.id, q); }
+    if (s.state === "prefill") {
+      if (m && m.on && done > m.done && now > m.t + 150) {
+        const v = Math.min(6000, (done - m.done) / ((now - m.t) / 1000));
+        q.set(sec, Math.max(q.get(sec) || 0, v));
+      }
+      prefillMark.set(s.id, { done, t: now, on: true });
+    } else {
+      if (m && m.on && num(s.prompt_ms) && s.prompt_ms > 0 && num(s.prompt_tokens) && s.prompt_tokens > 0) {
+        const rate = ((s.prompt_tokens - (s.reused || 0)) || s.prompt_tokens) / (s.prompt_ms / 1000);
+        const span = Math.min(60, Math.max(2, Math.ceil(s.prompt_ms / 1000)));
+        for (let k = 0; k < span; k++) { const b = sec - k; q.set(b, Math.max(q.get(b) || 0, rate)); }
+      }
+      prefillMark.set(s.id, { done, t: now, on: false });
+    }
+    for (const b of q.keys()) if (b < sec - 90) q.delete(b);
   }
 }
 function prefillStrip(s) {
-  const raw = (prefillHist.get(s.id) || []).slice(-60);
-  const a = new Array(60 - raw.length).fill(null).concat(raw);
+  const q = prefillHist.get(s.id) || new Map();
+  const sec = Math.floor(Date.now() / 1000);
+  const a = Array.from({ length: 60 }, (_, j) => { const v = q.get(sec - 59 + j); return num(v) ? v : null; });
   const vals = a.filter(num);
-  const max = nice(Math.max(500, ...vals));
+  const max = nice(Math.max(1000, ...vals));
   const y = v => 100 - 6 - Math.min(v, max) / max * 90;
   const line = lines(a, y).map(p => poly(p, `stroke="${s.state === "prefill" ? "var(--accent)" : "var(--basalt-300)"}" stroke-width="1.4"`)).join("");
   const st = stats(a);
@@ -635,7 +646,7 @@ function prefillStrip(s) {
 // the popup's whole-card view, built from the last drawn data; drawSlots calls it too, so an open popup is live
 function slotPopup(s, D) {
   const X = slotSections(s, D.series[s.id] || [], D.reqs, "full");
-  const cols = `repeat(${2 + (D.want.draft ? 1 : 0) + (D.want.hit ? 1 : 0)}, minmax(0, 1fr)) minmax(0, 1.3fr)`;
+  const cols = `repeat(${2 + (D.want.draft ? 1 : 0) + (D.want.hit ? 1 : 0)}, minmax(0, 1fr))`;   // the full-size ladder ends in a phantom 1.3fr track meant for the card's 5-slot era - the popup needs exactly one even track per section
   const body = X.request + X.context + (D.want.draft ? X.drafting : "") + (D.want.hit ? X.experts : "");
   const api = API[s.api] || s.api;
   return { title: `Slot ${s.id + 1} · ${slotWord(s)}${api ? ` · ${esc(api)}` : ""}`,
