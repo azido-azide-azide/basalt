@@ -617,15 +617,17 @@ function recordPrefill(M) {
     const done = s.prefill_done || 0, m = prefillMark.get(s.id);
     let q = prefillHist.get(s.id); if (!q) { q = new Map(); prefillHist.set(s.id, q); }
     if (s.state === "prefill") {
-      if (m && m.on && done > m.done && now > m.t + 150) {
-        const v = Math.min(6000, (done - m.done) / ((now - m.t) / 1000));
-        // the read spanned the seconds since the last tick, at that measured rate: land the bucket it came
-        // from and bridge the in-between ones, else live sampling shows detached spike pairs until the
-        // completion backfill closes them (Leon 12-05)
-        const lo = Math.min(sec, Math.max(sec - 60, Math.floor(m.t / 1000) + 1));
+      // the engine advances prefill_done in CHUNKS, not per second: the counter sits flat, then jumps. Divide
+      // each jump by the time since it LAST moved and paint that true rate over every bucket since, else the
+      // strip shows one detached spike per chunk boundary instead of the read (Leon 12-05, the 186k case)
+      let lc = now;
+      if (m && m.on) lc = done > m.done ? now : done === m.done ? (m.lc || now) : now;   // done fell back: new prompt, fresh baseline
+      if (m && m.on && done > m.done && now > (m.lc || m.t) + 150) {
+        const v = Math.min(6000, (done - m.done) / ((now - (m.lc || m.t)) / 1000));
+        const lo = Math.min(sec, Math.max(sec - 60, Math.floor((m.lc || m.t) / 1000) + 1));
         for (let b = lo; b <= sec; b++) q.set(b, Math.max(q.get(b) || 0, v));
       }
-      prefillMark.set(s.id, { done, t: now, on: true });
+      prefillMark.set(s.id, { done, t: now, on: true, lc });
     } else {
       if (m && m.on && num(s.prompt_ms) && s.prompt_ms > 0 && num(s.prompt_tokens) && s.prompt_tokens > 0) {
         const rate = ((s.prompt_tokens - (s.reused || 0)) || s.prompt_tokens) / (s.prompt_ms / 1000);
