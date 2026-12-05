@@ -329,8 +329,10 @@ tr.live td { color: var(--accent); }
 .kv.sm > div { padding: 1px 0; font-size: 12px; line-height: 17px; }
 .kv.sm > div > * { white-space: nowrap; }
 .kv.sm dd { font-size: 12px; }
-/* 4 slots: each section keeps its first two rows, under the figure, so the four cards fit the panel */
-.scard.quarter .kv.sm > div:nth-child(n+3) { display: none; }
+/* 4 slots (and 3 slots, whose full rows live in the click popup): each section keeps its first two rows, under the figure */
+.scard.quarter .kv.sm > div:nth-child(n+3), .scard.third .kv.sm > div:nth-child(n+3) { display: none; }
+.scard section[data-sec] { cursor: pointer; }
+.scard section[data-sec]:hover h4 { color: var(--fg); }
 .scard.quarter header { padding-bottom: 6px; }
 .scard.half .kv.sm dt { overflow: hidden; text-overflow: ellipsis; }
 .pos { display: flex; align-items: flex-end; gap: 4px; height: 100%; }
