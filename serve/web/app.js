@@ -546,8 +546,7 @@ function slotStrip(s, series, max) {
   const ticks = A.map((v, i) => v == null ? "" : `<line x1="${(i / (A.length - 1) * 100).toFixed(2)}" x2="${(i / (A.length - 1) * 100).toFixed(2)}" y1="100" y2="${(100 - v / amax * 22).toFixed(1)}" stroke="var(--basalt-500)" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join("");
   const run = s.is_processing, pre = s.state === "prefill";   // only the strip whose metric is CURRENT goes accent; the other waits in grey (Leon 12-05)
   const line = lines(series, y).map(p => poly(p, `stroke="${run && !pre ? "var(--accent)" : run ? "var(--fg-2)" : "var(--fg-3)"}" stroke-width="1.4"`)).join("");
-  const a = stats(A);
-  return `<div class="strip"><div class="sh"><span>Decode · last 60 s · ${tick(max)} max</span><span>${a ? `${a.avg.toFixed(2)} tok / window` : ""}</span></div>`
+  return `<div class="strip"><div class="sh"><span>Decode · last 60 s · ${tick(max)} max</span></div>`
     + `<div class="sc"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}${ticks}${line}</svg>`
     + `<span class="tk">${tick(max)}</span><span class="tk mid">${tick(max / 2)}</span><span class="tk zero">0</span></div></div>`;
 }
@@ -646,8 +645,7 @@ function prefillStrip(s) {
   const max = nice(Math.max(1000, ...vals));
   const y = v => 100 - 6 - Math.min(v, max) / max * 90;
   const line = lines(a, y).map(p => poly(p, `stroke="${s.state === "prefill" ? "var(--accent)" : vals.length ? "var(--fg-2)" : "var(--fg-3)"}" stroke-width="1.4"`)).join("");
-  const st = stats(a);
-  return `<div class="strip"><div class="sh"><span>Prefill · last 60 s · ${tick(max)} max</span><span>${st ? `${Math.round(st.avg)} tok / window` : ""}</span></div>`
+  return `<div class="strip"><div class="sh"><span>Prefill · last 60 s · ${tick(max)} max</span></div>`
     + `<div class="sc"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}${line}</svg>`
     + `<span class="tk">${tick(max)}</span><span class="tk mid">${tick(max / 2)}</span><span class="tk zero">0</span></div></div>`;
 }
