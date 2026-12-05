@@ -150,7 +150,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100
 
 
 /* ---------- the hero: decode | prefill | experts. Two focal points: the decode number and the expert map ---------- */
-.hero { flex: 1 1 auto; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(380px, 470px); grid-template-rows: auto minmax(0, 1fr); column-gap: 72px; padding: 34px 0 30px; }
+.hero { flex: 1 1 auto; min-height: var(--hero-floor, 340px); overflow: hidden; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(380px, 470px); grid-template-rows: auto minmax(0, 1fr); column-gap: 72px; padding: 34px 0 30px; }   /* min-height + overflow: the split's floor lives here (app.js reads --hero-floor into its clamp), so a dragged-up panel can never inflate the hero past its box and make the page scroll */
 /* decode and prefill share two rows (head, chart) so the charts start and end level; the expert map spans both */
 .col.dec, .col.pc { grid-row: 1 / 3; display: grid; grid-template-rows: subgrid; }
 .col.exp { grid-row: 1 / 3; }
