@@ -385,6 +385,27 @@ function setTab(t) {
   draw(); drawPanes();
 }
 $("#tabs").addEventListener("click", e => { const b = e.target.closest("button[data-t]"); if (b) setTab(b.dataset.t); });
+
+/* ---- split: the grip between hero and panel trades hero height for panel height; the setting is kept in localStorage ---- */
+(() => {
+  const KEY = "basalt.split", ROOT = document.documentElement, HERO_FLOOR = 340;
+  const clamp = h => Math.round(Math.max(300, Math.min(h, Math.max(320, innerHeight - HERO_FLOOR))));
+  const read = () => { const v = getComputedStyle(ROOT).getPropertyValue("--panel-h"); return parseInt(v) || 360; };
+  const put = h => ROOT.style.setProperty("--panel-h", clamp(h) + "px");
+  const keep = h => { try { localStorage.setItem(KEY, String(h)); } catch (e) {} };
+  const clear = () => { ROOT.style.removeProperty("--panel-h"); try { localStorage.removeItem(KEY); } catch (e) {} };
+  const el = $("#split"); if (!el) return;
+  try { const s = parseInt(localStorage.getItem(KEY)); if (s) put(s); } catch (e) {}
+  let y0 = 0, h0 = 0;
+  el.addEventListener("pointerdown", e => { e.preventDefault(); y0 = e.clientY; h0 = read(); el.classList.add("drag"); el.setPointerCapture(e.pointerId); });
+  el.addEventListener("pointermove", e => { if (el.classList.contains("drag")) { put(h0 + (y0 - e.clientY)); keep(read()); } });
+  el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
+  el.addEventListener("dblclick", clear);
+  el.addEventListener("keydown", e => {
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") { put(read() + (e.key === "ArrowUp" ? 24 : -24)); keep(read()); e.preventDefault(); }
+    else if (e.key === "Home") clear();
+  });
+})();
 document.addEventListener("keydown", e => {
   if (e.target.closest("input, textarea, .ms") || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
