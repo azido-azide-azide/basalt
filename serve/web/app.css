@@ -180,7 +180,6 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100
 .tabs em { font: 400 12px/1 var(--font-mono); font-style: normal; color: var(--fg-3); }
 .tabs em.hot { color: var(--accent); }
 .tabs em.warn { color: var(--warn); }
-.tabs em.err { color: var(--err); }
 .tog { display: flex; align-items: baseline; gap: 8px; font: 500 13px/1 var(--font-sans); color: var(--fg-3); }
 .tog button { color: var(--fg-2); text-underline-offset: 6px; text-decoration-thickness: 2px; }
 .tog button:hover { color: var(--fg); }
@@ -346,6 +345,8 @@ tr.live td { color: var(--accent); }
 .scard.quarter .kv.sm > div:nth-child(n+3), .scard.third .kv.sm > div:nth-child(n+3) { display: none; }
 .scard section[data-sec] { cursor: pointer; }
 .scard section[data-sec]:hover h4 { color: var(--fg); }
+.scard [data-slot-head] { cursor: pointer; }
+.scard [data-slot-head]:hover b { color: var(--accent); }   /* the slot name lights like the hot metric does */
 /* the slot popup: one full-size card, so the modal box takes the card's width and the strip its height */
 .mbox.wide { width: min(1160px, 94vw); max-width: 94vw; }   /* fixed, not fit-content: 3-digit tok/s used to stretch the box mid-decode */
 .secfull { height: min(560px, 68vh); }   /* room for both strips under the full section row */
@@ -498,7 +499,7 @@ a.tot { color: inherit; text-decoration: none; }
   .tabs button[data-t] { padding: 13px 8px 12px; font-size: 14px; gap: 5px; }
   #tabs button:first-child { margin-left: -8px; }
   .tabs button[data-t]::after { left: 8px; right: 8px; }
-  .tabs em:not(.hot):not(.warn):not(.err) { display: none; }
+  .tabs em:not(.hot):not(.warn) { display: none; }
   .rq { height: auto; }
   .pane#p-req { overflow: auto; }
   .gpus, .gpus.n3, .gpus.n4, .gpus.n1 .gch { grid-template-columns: minmax(0, 1fr); gap: 32px; }
