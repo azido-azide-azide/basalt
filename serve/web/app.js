@@ -399,6 +399,7 @@ $("#tabs").addEventListener("click", e => { const b = e.target.closest("button[d
   let y0 = 0, h0 = 0;
   el.addEventListener("pointerdown", e => { e.preventDefault(); y0 = e.clientY; h0 = read(); el.classList.add("drag"); el.setPointerCapture(e.pointerId); });
   el.addEventListener("pointermove", e => { if (el.classList.contains("drag")) { put(h0 + (y0 - e.clientY)); keep(read()); } });
+  const end = () => { if (el.classList.remove("drag")) keep(read()); };
   el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
   el.addEventListener("dblclick", clear);
   el.addEventListener("keydown", e => {
@@ -553,8 +554,10 @@ function slotCard(s, series, reqs, max, size, want) {
   const head = `<header title="Slot ${s.id + 1} · ${slotWord(s)}"><b>Slot ${s.id + 1}</b><span class="sep">·</span><span class="${run ? "hot" : ""}">${esc(API[s.api] || s.api || slotWord(s))}</span>`
     + `${X.where ? `<span class="sep">·</span><span>${esc(ep(X.where))}</span>` : ""}</header>`;
   // a section another slot shows and this one lacks keeps its column, empty, so the cards line up
-  const body = X.request + X.context + (want.draft ? X.drafting || gap : "") + (want.hit ? X.experts || gap : "") + (size === "full" ? X.history : "");
-  return `<article class="scard ${size}${run ? "" : " idle"}">${head}<div class="secs" style="--secs:${want.cols}">${body}</div>${size === "quarter" ? "" : slotStrip(s, series, max)}</article>`;
+  // each section names itself so a click can open it whole in the modal; the card keeps only its first rows
+  const tag = (h, n) => h.startsWith("<section") ? h.replace("<section", `<section data-sec="${n}" title="Click for every row"`) : h;
+  const body = tag(X.request, "request") + tag(X.context, "context") + (want.draft ? tag(X.drafting, "drafting") || gap : "") + (want.hit ? tag(X.experts, "experts") || gap : "") + (size === "full" ? X.history : "");
+  return `<article class="scard ${size}${run ? "" : " idle"}" data-slot="${s.id}">${head}<div class="secs" style="--secs:${want.cols}">${body}</div>${size === "quarter" ? "" : slotStrip(s, series, max)}</article>`;
 }
 // no slot is up (no model, a load, sleep): the cards' layout, quiet
 function slotsDown(total) {
@@ -565,6 +568,7 @@ function slotsDown(total) {
   return `<div class="sdown"><div class="scards n${n}">${Array.from({ length: n }, (_, k) => card(k)).join("")}</div></div>`;
 }
 // with many slots only the busy ones and those that ran in the last 60 s are listed, the rest being idle capacity
+let slotsLast = null;   // the last drawn slots, series and requests, for the section click's modal
 function drawSlots(all, allSeries, reqs, total) {
   const slots = all.filter((s, k) => total <= 4 || s.is_processing || allSeries[k].some(x => x > 0)), series = [];
   all.forEach((s, k) => { series[s.id] = allSeries[k]; });
@@ -578,8 +582,17 @@ function drawSlots(all, allSeries, reqs, total) {
   // one column per section any slot shows
   const draft = slots.some(drafts), hit = slots.some(s => s.hit != null);
   const want = { draft, hit, cols: `repeat(${2 + draft + hit}, minmax(0, 1fr))${size === "full" ? " minmax(0, 1.3fr)" : ""}` };
+  slotsLast = { slots, series, reqs };
   html($("#p-slots"), `<div class="scards n${n}">${slots.map(s => slotCard(s, series[s.id], reqs, max, size, want)).join("")}</div>`);
 }
+// a slot card's section (a column) opens the popup that carries every row of it (Leon 12-05)
+$("#p-slots").addEventListener("click", e => {
+  const sec = e.target.closest("section[data-sec]"); if (!sec) return;
+  const card = sec.closest(".scard[data-slot]"); if (!card || !slotsLast) return;
+  const s = slotsLast.slots[+card.dataset.slot]; if (!s) return;
+  const X = slotSections(s, slotsLast.series[s.id] || [], slotsLast.reqs, "full");
+  openModal(`Slot ${s.id + 1} · ${sec.querySelector("h4").textContent}`, `<div class="scard full secfull"><div class="secs" style="--secs:minmax(0, 1fr)">${X[sec.dataset.sec]}</div></div>`);
+});
 
 /* ---- Requests: queue and history | tokens per request | last and best, cache | totals ---- */
 function requestsPane(live, reqs, multi) {
