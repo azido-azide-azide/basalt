@@ -553,7 +553,7 @@ function slotStrip(s, series, max) {
 function slotCard(s, series, reqs, max, size, want) {
   const run = s.is_processing, X = slotSections(s, series, reqs, size), gap = "<section></section>";
   // "Slot 1 · OpenAI · chat", the API name in orange while the slot runs, then the request's endpoint; the state word is the tooltip
-  const head = `<header title="Slot ${s.id + 1} · ${slotWord(s)}"><b>Slot ${s.id + 1}</b><span class="sep">·</span><span class="${run ? "hot" : ""}">${esc(API[s.api] || s.api || slotWord(s))}</span>`
+  const head = `<header${size === "third" || size === "quarter" ? ' data-slot-head="1" tabindex="0"' : ""} title="Click for the full slot"><b>Slot ${s.id + 1}</b><span class="sep">·</span><span class="${run ? "hot" : ""}">${esc(API[s.api] || s.api || slotWord(s))}</span>`
     + `${X.where ? `<span class="sep">·</span><span>${esc(ep(X.where))}</span>` : ""}</header>`;
   // a section another slot shows and this one lacks keeps its column, empty, so the cards line up
   // each section names itself so a click can open it whole in the modal; the card keeps only its first rows
@@ -598,13 +598,19 @@ function drawSlots(all, allSeries, reqs, total) {
 }
 // a slot card's column opens the popup that holds the whole slot at its full density, strip included (Leon 12-05)
 $("#p-slots").addEventListener("click", e => {
-  const sec = e.target.closest("section[data-sec]"); if (!sec) return;
+  const sec = e.target.closest("section[data-sec], [data-slot-head]"); if (!sec) return;
   const card = sec.closest(".scard[data-slot]"); if (!card || !slotsLast) return;
   const s = slotsLast.slots[+card.dataset.slot]; if (!s) return;
   const P = slotPopup(s, slotsLast);
   openModal(P.title, P.html);
   slotModal = s.id;
   const mb = document.querySelector(".modal .mbox"); if (mb) mb.classList.add("wide");
+});
+// the same click from the keyboard on a focused tile or slot header
+$("#p-slots").addEventListener("keydown", e => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const sec = e.target.closest("section[data-sec], [data-slot-head]"); if (!sec) return;
+  e.preventDefault(); sec.click();
 });
 // per-slot prefill traces, recorded client-side: the server keeps only one global prefill history (Leon 12-05).
 // one-second buckets: the delta of prefill_done while reading (capped - a cached prefix jumps through and
