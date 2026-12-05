@@ -555,7 +555,7 @@ function slotCard(s, series, reqs, max, size, want) {
     + `${X.where ? `<span class="sep">·</span><span>${esc(ep(X.where))}</span>` : ""}</header>`;
   // a section another slot shows and this one lacks keeps its column, empty, so the cards line up
   // each section names itself so a click can open it whole in the modal; the card keeps only its first rows
-  const tag = (h, n) => h.startsWith("<section") ? h.replace("<section", `<section data-sec="${n}" title="Click for every row"`) : h;
+  const tag = (h, n) => h.startsWith("<section") ? h.replace("<section", `<section data-sec="${n}" title="Click for the full slot"`) : h;
   const body = tag(X.request, "request") + tag(X.context, "context") + (want.draft ? tag(X.drafting, "drafting") || gap : "") + (want.hit ? tag(X.experts, "experts") || gap : "") + (size === "full" ? X.history : "");
   return `<article class="scard ${size}${run ? "" : " idle"}" data-slot="${s.id}">${head}<div class="secs" style="--secs:${want.cols}">${body}</div>${size === "quarter" ? "" : slotStrip(s, series, max)}</article>`;
 }
@@ -582,16 +582,22 @@ function drawSlots(all, allSeries, reqs, total) {
   // one column per section any slot shows
   const draft = slots.some(drafts), hit = slots.some(s => s.hit != null);
   const want = { draft, hit, cols: `repeat(${2 + draft + hit}, minmax(0, 1fr))${size === "full" ? " minmax(0, 1.3fr)" : ""}` };
-  slotsLast = { slots, series, reqs };
+  slotsLast = { slots, series, reqs, want, max };
   html($("#p-slots"), `<div class="scards n${n}">${slots.map(s => slotCard(s, series[s.id], reqs, max, size, want)).join("")}</div>`);
 }
-// a slot card's section (a column) opens the popup that carries every row of it (Leon 12-05)
+// a slot card's column opens the popup that holds the whole slot at its full density, strip included (Leon 12-05)
 $("#p-slots").addEventListener("click", e => {
   const sec = e.target.closest("section[data-sec]"); if (!sec) return;
   const card = sec.closest(".scard[data-slot]"); if (!card || !slotsLast) return;
   const s = slotsLast.slots[+card.dataset.slot]; if (!s) return;
-  const X = slotSections(s, slotsLast.series[s.id] || [], slotsLast.reqs, "full");
-  openModal(`Slot ${s.id + 1} · ${sec.querySelector("h4").textContent}`, `<div class="scard full secfull"><div class="secs" style="--secs:minmax(0, 1fr)">${X[sec.dataset.sec]}</div></div>`);
+  const { slots, series, reqs, want, max } = slotsLast;
+  const X = slotSections(s, series[s.id] || [], reqs, "full");
+  const cols = `repeat(${2 + (want.draft ? 1 : 0) + (want.hit ? 1 : 0)}, minmax(0, 1fr)) minmax(0, 1.3fr)`;
+  const body = X.request + X.context + (want.draft ? X.drafting : "") + (want.hit ? X.experts : "");
+  const api = API[s.api] || s.api;
+  openModal(`Slot ${s.id + 1} · ${slotWord(s)}${api ? ` \u00b7 ${esc(api)}` : ""}`,
+    `<div class="scard full secfull"><div class="secs" style="--secs:${cols}">${body}</div>${slotStrip(s, series[s.id] || [], max)}</div>`);
+  const mb = document.querySelector(".modal .mbox"); if (mb) mb.classList.add("wide");
 });
 
 /* ---- Requests: queue and history | tokens per request | last and best, cache | totals ---- */
