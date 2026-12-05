@@ -582,6 +582,7 @@ a.tot { color: inherit; text-decoration: none; }
 
 .rw .p.nm .api { font: 400 var(--fs-meta)/1 var(--font-sans); color: var(--fg-3); }
 .rw .p.nm .api.hot { color: var(--accent); }
+.scard header .rid, .rw .rid { font: 400 12px/1 var(--font-mono); letter-spacing: 0; color: var(--fg-3); }
 
 /* ---------- pricing and totals: the dialog the totals line opens ---------- */
 .tot:hover, .tot:hover b { color: var(--fg); }

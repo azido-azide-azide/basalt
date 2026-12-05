@@ -310,6 +310,7 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceCore
                                   generated=0, started=time.time(), first_token=None, tool=None, tail="",
                                   path=path, prompt_ms=None, decode_ms=None, decoded=None, passes=None, windows=None,
                                   window_tokens=None,
+                                  rid=live.id if live is not None else None,   # the id the client sees (X-Request-Id)
                                   max_tokens=max_new, slot=None, reused=None, thread=threading.get_ident(),
                                   api="anthropic" if path == "/v1/messages" else "openai",
                                   model=getattr(self.request_ctx, "model", None) or self.model)
