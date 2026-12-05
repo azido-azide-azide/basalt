@@ -84,8 +84,9 @@ function spark(a, max) {
 function miniChart(a, color, fill, shown) {
   const max = nice(Math.max(40, num(shown) ? shown : 0, ...a.filter(num)));
   const y = v => 100 - 3 - Math.min(v, max) / max * 90;
-  return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" data-max="${max}">${baseLine}`
-    + lines(a, y).map(p => area(p, fill) + poly(p, `stroke="${color}" stroke-width="1.6"`)).join("") + `</svg><span class="tk">${tick(max)}</span>`;
+return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" data-max="${max}">${baseLine}`
+    + lines(a, y).map(p => area(p, fill) + poly(p, `stroke="${color}" stroke-width="1.6"`)).join("") + `</svg>`
+    + `<span class="tk">${tick(max)}</span><span class="tk mid">${tick(max / 2)}</span><span class="tk zero">0</span>`
 }
 // hover on a hero chart: a guide line, a dot and "412 tok/s · 23 s ago" at the sample under the pointer (mouse or touch). The
 // chart is redrawn on every poll, so the pointer's position is kept on the container and the overlay is put back after each draw.
@@ -217,7 +218,7 @@ hoverChart($("#dec-chart"), tail(hist.tok_s));
 }
 
 /* ---- modal: one overlay, reused by the error view and the rate distributions (Leon 11-25) ---- */
-let modalEl = null, onKey = null;
+let modalEl = null, onKey = null, slotModal = null;   // slotModal: which slot an open popup shows, so the Slots tab repaints it live
 function openModal(titleHtml, bodyHtml, tone) {
   closeModal();
   modalEl = document.createElement("div");
@@ -232,7 +233,7 @@ function openModal(titleHtml, bodyHtml, tone) {
 }
 function closeModal() {
   if (!modalEl) return;
-  modalEl.remove(); modalEl = null;
+  modalEl.remove(); modalEl = null; slotModal = null;
   if (onKey) { document.removeEventListener("keydown", onKey); onKey = null; }
 }
 
@@ -417,6 +418,28 @@ function setTab(t) {
   draw(); drawPanes();
 }
 $("#tabs").addEventListener("click", e => { const b = e.target.closest("button[data-t]"); if (b) setTab(b.dataset.t); });
+
+/* ---- split: the grip between hero and panel trades hero height for panel height; the setting is kept in localStorage ---- */
+(() => {
+  const KEY = "basalt.split", ROOT = document.documentElement, HERO_FLOOR = 340;
+  const clamp = h => Math.round(Math.max(300, Math.min(h, Math.max(320, innerHeight - HERO_FLOOR))));
+  const read = () => { const v = getComputedStyle(ROOT).getPropertyValue("--panel-h"); return parseInt(v) || 360; };
+  const put = h => ROOT.style.setProperty("--panel-h", clamp(h) + "px");
+  const keep = h => { try { localStorage.setItem(KEY, String(h)); } catch (e) {} };
+  const clear = () => { ROOT.style.removeProperty("--panel-h"); try { localStorage.removeItem(KEY); } catch (e) {} };
+  const el = $("#split"); if (!el) return;
+  try { const s = parseInt(localStorage.getItem(KEY)); if (s) put(s); } catch (e) {}
+  let y0 = 0, h0 = 0;
+  el.addEventListener("pointerdown", e => { e.preventDefault(); y0 = e.clientY; h0 = read(); el.classList.add("drag"); el.setPointerCapture(e.pointerId); });
+  el.addEventListener("pointermove", e => { if (el.classList.contains("drag")) { put(h0 + (y0 - e.clientY)); keep(read()); } });
+  const end = () => { if (el.classList.remove("drag")) keep(read()); };
+  el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
+  el.addEventListener("dblclick", clear);
+  el.addEventListener("keydown", e => {
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") { put(read() + (e.key === "ArrowUp" ? 24 : -24)); keep(read()); e.preventDefault(); }
+    else if (e.key === "Home") clear();
+  });
+})();
 document.addEventListener("keydown", e => {
   if (e.target.closest("input, textarea, .ms") || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
@@ -441,7 +464,7 @@ function drawPanes() {
   if (tab === "logs" && follow) logEl.scrollTop = logEl.scrollHeight;   // a hidden log cannot scroll; catch up when shown
 }
 
-/* ---- Slots: 1 slot is one card across the panel, 2 side by side, 4 a 2x2 grid; past 4, two columns of compact rows ---- */
+/* ---- Slots: 1 slot is one card across the panel, 2 side by side, 3 across with the sections in two stacked bands, 4 a 2x2 grid; past 4, two columns of compact rows ---- */
 const link = g => num(g.pcie_gen_max ?? g.pcie_gen) ? `Gen${g.pcie_gen_max ?? g.pcie_gen}${num(g.pcie_width) ? ` x${g.pcie_width}` : ""}` : "";
 const bar = f => `<div class="bar4"><i style="width:${(clamp(f || 0, 0, 1) * 100).toFixed(1)}%"></i></div>`;
 const kc = n => n >= 1e6 ? `${n / 1048576 >= 10 ? Math.round(n / 1048576) : +(n / 1048576).toFixed(1)}M` : kt(n).replace("k", "K");
@@ -531,7 +554,7 @@ function slotSections(slot, series, reqs, size) {
       [esc(BTI18N.t('slots.tokensStep')), num(s.draft_len) && acc != null ? (1 + s.draft_len * acc / 100).toFixed(2) : "-"], [esc(BTI18N.t('slots.rejected')), num(s.drafts_offered) ? fmt(s.drafts_offered - s.drafts_accepted) : "-"]]) + `</section>`;
   const tiers = hit ? [["var(--t-vram)", hit.vram], ["var(--t-peer)", hit.peer || 0], ["var(--t-cpu)", hit.cpu]] : null;
   const experts = !hit ? "" : `<section>${head(esc(BTI18N.t('slots.expertLookups')), `<b>${pct(hit.vram)}</b><span class="u"> ${esc(BTI18N.t('slots.inVram'))}</span>`)}`
-    + `<div class="vis grow">${size === "quarter" ? seg(tiers) : cellBlock(tiers)}</div>`
+    + `<div class="vis grow">${size === "quarter" || size === "third" ? seg(tiers) : cellBlock(tiers)}</div>`
     + kvs([hit.peer != null ? [esc(BTI18N.t('slots.peerCard')), pct(hit.peer)] : null, [esc(BTI18N.t('slots.lookups')), per(hit.lookups_s)],
       hit.peer != null ? [esc(BTI18N.t('slots.overPcie')), per(hit.peer_s)] : null, [esc(BTI18N.t('slots.fromRam')), per(hit.ram_s)]]) + `</section>`;
   const H = mine(reqs, s).slice(0, 6);
@@ -556,29 +579,33 @@ function slotStrip(s, series, max) {
   const A = tail(s.accept_hist || []).map(v => v > 0 ? v : null), amax = Math.max(1, ...A.filter(num));
   const y = v => 100 - 6 - Math.min(v, max) / max * 90;
   const ticks = A.map((v, i) => v == null ? "" : `<line x1="${(i / (A.length - 1) * 100).toFixed(2)}" x2="${(i / (A.length - 1) * 100).toFixed(2)}" y1="100" y2="${(100 - v / amax * 22).toFixed(1)}" stroke="var(--basalt-500)" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join("");
-  const run = s.is_processing, line = lines(series, y).map(p => poly(p, `stroke="${run ? "var(--accent)" : "var(--fg-3)"}" stroke-width="1.4"`)).join("");
-  const a = stats(A);
-  return `<div class="strip"><div class="sh"><span>${esc(BTI18N.t('slots.decodeLast60Max', { max: tick(max) }))}</span><span>${a ? esc(BTI18N.t('slots.avgTokWindow', { avg: a.avg.toFixed(2) })) : ""}</span></div>`
-    + `<div class="sc"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}${ticks}${line}</svg></div></div>`;
+  const run = s.is_processing, pre = s.state === "prefill";   // only the strip whose metric is CURRENT goes accent; the other waits in grey (Leon 12-05)
+  const line = lines(series, y).map(p => poly(p, `stroke="${run && !pre ? "var(--accent)" : run ? "var(--fg-2)" : "var(--fg-3)"}" stroke-width="1.4"`)).join("");
+  return `<div class="strip"><div class="sh"><span>Decode · last 60 s · ${tick(max)} max</span></div>`
+    + `<div class="sc"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}${ticks}${line}</svg>`
+    + `<span class="tk">${tick(max)}</span><span class="tk mid">${tick(max / 2)}</span><span class="tk zero">0</span></div></div>`;
 }
 function slotCard(s, series, reqs, max, size, want) {
   const run = s.is_processing, X = slotSections(s, series, reqs, size), gap = "<section></section>";
   // "Slot 1 · OpenAI · chat", the API name in orange while the slot runs, then the request's endpoint; the state word is the tooltip
-  const head = `<header title="${esc(BTI18N.t('slots.slotTitle', { n: s.id + 1, state: slotWord(s) }))}"><b>${esc(BTI18N.t('slots.slotNamed', { n: s.id + 1 }))}</b><span class="sep">·</span><span class="${run ? "hot" : ""}">${esc(API[s.api] || s.api || slotWord(s))}</span>`
+  const head = `<header${size === "third" || size === "quarter" ? ' data-slot-head="1" tabindex="0"' : ""} title="Click for the full slot"><b>Slot ${s.id + 1}</b><span class="sep">·</span><span class="${run ? "hot" : ""}">${esc(API[s.api] || s.api || slotWord(s))}</span>`
     + `${X.where ? `<span class="sep">·</span><span>${esc(ep(X.where))}</span>` : ""}${ridChip(s)}</header>`;
   // a section another slot shows and this one lacks keeps its column, empty, so the cards line up
-  const body = X.request + X.context + (want.draft ? X.drafting || gap : "") + (want.hit ? X.experts || gap : "") + (size === "full" ? X.history : "");
-  return `<article class="scard ${size}${run ? "" : " idle"}">${head}<div class="secs" style="--secs:${want.cols}">${body}</div>${size === "quarter" ? "" : slotStrip(s, series, max)}</article>`;
+  // each section names itself so a click can open it whole in the modal; the card keeps only its first rows
+  const tag = (h, n) => h.startsWith("<section") ? h.replace("<section", `<section data-sec="${n}" title="Click for the full slot"`) : h;
+  const body = tag(X.request, "request") + tag(X.context, "context") + (want.draft ? tag(X.drafting, "drafting") || gap : "") + (want.hit ? tag(X.experts, "experts") || gap : "") + (size === "full" ? X.history : "");
+  return `<article class="scard ${size}${run ? "" : " idle"}" data-slot="${s.id}">${head}<div class="secs" style="--secs:${want.cols}">${body}</div>${size === "quarter" ? "" : slotStrip(s, series, max)}</article>`;
 }
 // no slot is up (no model, a load, sleep): the cards' layout, quiet
 function slotsDown(total) {
-  const n = Math.min(Math.max(1, total), 4), size = n === 1 ? "full" : n === 2 ? "half" : "quarter";
+  const n = Math.min(Math.max(1, total), 4), size = n === 1 ? "full" : n === 2 ? "half" : n === 3 ? "third" : "quarter";
   const card = k => `<article class="scard ${size} idle"><header><b>${esc(BTI18N.t('slots.slotNamed', { n: k + 1 }))}</b></header><div class="secs" style="--secs:repeat(2, minmax(0, 1fr))">`
     + `<section><h4>${esc(BTI18N.t('slots.lastRequest'))}</h4><div class="xl">-<small>tok/s</small></div></section>`
     + `<section><h4>${esc(BTI18N.t('slots.context'))}</h4><div class="big"><b>-</b></div><div class="vis">${seg([])}</div></section></div></article>`;
   return `<div class="sdown"><div class="scards n${n}">${Array.from({ length: n }, (_, k) => card(k)).join("")}</div></div>`;
 }
 // with many slots only the busy ones and those that ran in the last 60 s are listed, the rest being idle capacity
+let slotsLast = null;   // the last drawn slots, series and requests, for the section click's modal
 function drawSlots(all, allSeries, reqs, total) {
   const slots = all.filter((s, k) => total <= 4 || s.is_processing || allSeries[k].some(x => x > 0)), series = [];
   all.forEach((s, k) => { series[s.id] = allSeries[k]; });
@@ -588,11 +615,93 @@ function drawSlots(all, allSeries, reqs, total) {
   if (n > 4) return html($("#p-slots"), slotRows(slots, series));
   // the strips' axis covers each card's number too, so an idle strip's axis is not under it
   const shown = slots.map(s => s.is_processing ? s.tok_s : (mine(reqs, s)[0] || {}).decode_tok_s).filter(num);
-  const max = nice(Math.max(20, ...shown, ...series.flatMap(a => a.filter(num)))), size = n === 1 ? "full" : n === 2 ? "half" : "quarter";
+  const max = nice(Math.max(20, ...shown, ...series.flatMap(a => a.filter(num)))), size = n === 1 ? "full" : n === 2 ? "half" : n === 3 ? "third" : "quarter";
   // one column per section any slot shows
   const draft = slots.some(drafts), hit = slots.some(s => s.hit != null);
   const want = { draft, hit, cols: `repeat(${2 + draft + hit}, minmax(0, 1fr))${size === "full" ? " minmax(0, 1.3fr)" : ""}` };
+  slotsLast = { slots, series, reqs, want, max };
   html($("#p-slots"), `<div class="scards n${n}">${slots.map(s => slotCard(s, series[s.id], reqs, max, size, want)).join("")}</div>`);
+  if (slotModal != null) {   // an open slot popup rides the same tick as the cards: figures, rows and the strip stay live
+    const pop = document.querySelector(".modal .secfull");
+    if (!pop) slotModal = null;
+    else {
+      const s = slots.find(x => x.id === slotModal);
+      if (s) { const P = slotPopup(s, slotsLast); pop.outerHTML = P.html;
+        const hd = document.querySelector(".modal .mhd span"); if (hd) hd.innerHTML = P.title; }
+    }
+  }
+}
+// a slot card's column opens the popup that holds the whole slot at its full density, strip included (Leon 12-05)
+$("#p-slots").addEventListener("click", e => {
+  const sec = e.target.closest("section[data-sec], [data-slot-head]"); if (!sec) return;
+  const card = sec.closest(".scard[data-slot]"); if (!card || !slotsLast) return;
+  const s = slotsLast.slots[+card.dataset.slot]; if (!s) return;
+  const P = slotPopup(s, slotsLast);
+  openModal(P.title, P.html);
+  slotModal = s.id;
+  const mb = document.querySelector(".modal .mbox"); if (mb) mb.classList.add("wide");
+});
+// the same click from the keyboard on a focused tile or slot header
+$("#p-slots").addEventListener("keydown", e => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const sec = e.target.closest("section[data-sec], [data-slot-head]"); if (!sec) return;
+  e.preventDefault(); sec.click();
+});
+// per-slot prefill traces, recorded client-side: the server keeps only one global prefill history (Leon 12-05).
+// one-second buckets: the delta of prefill_done while reading (capped - a cached prefix jumps through and
+// fakes 20k+ t/s), and on every prefill->decode flip the WHOLE read is backfilled as a band of
+// (prompt-reused)/prompt_ms per second - a 0.4 s prefill falls between two SSE ticks and would never show otherwise.
+const prefillHist = new Map(), prefillMark = new Map();
+function recordPrefill(M) {
+  const now = Date.now(), sec = Math.floor(now / 1000);
+  for (const s of M.slots || []) {
+    const done = s.prefill_done || 0, m = prefillMark.get(s.id);
+    let q = prefillHist.get(s.id); if (!q) { q = new Map(); prefillHist.set(s.id, q); }
+    if (s.state === "prefill") {
+      // the engine advances prefill_done in CHUNKS, not per second: the counter sits flat, then jumps. Divide
+      // each jump by the time since it LAST moved and paint that true rate over every bucket since, else the
+      // strip shows one detached spike per chunk boundary instead of the read (Leon 12-05, the 186k case)
+      let lc = now;
+      if (m && m.on) lc = done > m.done ? now : done === m.done ? (m.lc || now) : now;   // done fell back: new prompt, fresh baseline
+      if (m && m.on && done > m.done && now > (m.lc || m.t) + 150) {
+        const v = Math.min(6000, (done - m.done) / ((now - (m.lc || m.t)) / 1000));
+        const lo = Math.min(sec, Math.max(sec - 60, Math.floor((m.lc || m.t) / 1000) + 1));
+        for (let b = lo; b <= sec; b++) q.set(b, Math.max(q.get(b) || 0, v));
+      }
+      prefillMark.set(s.id, { done, t: now, on: true, lc });
+    } else {
+      if (m && m.on && num(s.prompt_ms) && s.prompt_ms > 0 && num(s.prompt_tokens) && s.prompt_tokens > 0) {
+        const rate = ((s.prompt_tokens - (s.reused || 0)) || s.prompt_tokens) / (s.prompt_ms / 1000);
+        const span = Math.min(60, Math.max(2, Math.ceil(s.prompt_ms / 1000)));
+        for (let k = 0; k < span; k++) { const b = sec - k; q.set(b, Math.max(q.get(b) || 0, rate)); }
+      }
+      prefillMark.set(s.id, { done, t: now, on: false });
+    }
+    for (const b of q.keys()) if (b < sec - 90) q.delete(b);
+  }
+}
+function prefillStrip(s) {
+  const q = prefillHist.get(s.id) || new Map();
+  const sec = Math.floor(Date.now() / 1000);
+  // seconds without samples were seconds not reading: draw 0, not a gap, so the trace spans the whole window
+  // and drops to the baseline when prefill hands over to decode (Leon 12-05: "the line stops displaying")
+  const a = Array.from({ length: 60 }, (_, j) => { const v = q.get(sec - 59 + j); return num(v) ? v : 0; });
+  const nz = a.filter(v => v > 0);
+  const max = nice(Math.max(1000, ...nz));
+  const y = v => 100 - 6 - Math.min(v, max) / max * 90;
+  const line = lines(a, y).map(p => poly(p, `stroke="${s.state === "prefill" ? "var(--accent)" : nz.length ? "var(--fg-2)" : "var(--fg-3)"}" stroke-width="1.4"`)).join("");
+  return `<div class="strip"><div class="sh"><span>Prefill · last 60 s · ${tick(max)} max</span></div>`
+    + `<div class="sc"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}${line}</svg>`
+    + `<span class="tk">${tick(max)}</span><span class="tk mid">${tick(max / 2)}</span><span class="tk zero">0</span></div></div>`;
+}
+// the popup's whole-card view, built from the last drawn data; drawSlots calls it too, so an open popup is live
+function slotPopup(s, D) {
+  const X = slotSections(s, D.series[s.id] || [], D.reqs, "full");
+  const cols = `repeat(${2 + (D.want.draft ? 1 : 0) + (D.want.hit ? 1 : 0)}, minmax(0, 1fr))`;   // the full-size ladder ends in a phantom 1.3fr track meant for the card's 5-slot era - the popup needs exactly one even track per section
+  const body = X.request + X.context + (D.want.draft ? X.drafting : "") + (D.want.hit ? X.experts : "");
+  const api = API[s.api] || s.api;
+  return { title: `Slot ${s.id + 1} · ${slotWord(s)}${api ? ` · ${esc(api)}` : ""}`,
+           html: `<div class="scard full secfull"><div class="secs" style="--secs:${cols}">${body}</div>${slotStrip(s, D.series[s.id] || [], D.max)}${prefillStrip(s)}</div>` };
 }
 
 /* ---- Requests: queue and history | tokens per request | last and best, cache | totals ---- */
@@ -1130,7 +1239,7 @@ function stream(path, receive, status) {
   return connect;
 }
 const connectState = stream(() => "api/state/stream", data => {
-  M = data; settle(M.models || [], true); $("#auth").hidden = true; draw();
+  M = data; settle(M.models || [], true); recordPrefill(M); $("#auth").hidden = true; draw();
 }, state => {
   if (state === "locked" || state === "offline") {
     $("#auth").hidden = state !== "locked"; M = null;
