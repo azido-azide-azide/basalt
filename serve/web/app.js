@@ -421,12 +421,17 @@ $("#tabs").addEventListener("click", e => { const b = e.target.closest("button[d
 
 /* ---- split: the grip between hero and panel trades hero height for panel height; the setting is kept in localStorage ---- */
 (() => {
-  const KEY = "basalt.split", ROOT = document.documentElement, HERO_FLOOR = 340;
-  const clamp = h => Math.round(Math.max(300, Math.min(h, Math.max(320, innerHeight - HERO_FLOOR))));
+  const KEY = "basalt.split", ROOT = document.documentElement;
+  const heroFloor = () => parseInt(getComputedStyle(ROOT).getPropertyValue("--hero-floor")) || 340;   // the CSS owns the floor: .hero's min-height
+  const chromeH = () => {   // everything the two boxes share the viewport with: header + grip (its -3px margin pulls it into the hero's box) + footer
+    const h = document.querySelector("header.top"), s = $("#split"), f = $(".tail");
+    return (h ? h.offsetHeight : 64) + (s ? s.offsetHeight - 3 : 10) + (f ? f.offsetHeight : 36);
+  };
+  const clamp = h => Math.round(Math.max(300, Math.min(h, Math.max(320, innerHeight - chromeH() - heroFloor()))));
   const read = () => { const v = getComputedStyle(ROOT).getPropertyValue("--panel-h"); return parseInt(v) || 360; };
   const put = h => ROOT.style.setProperty("--panel-h", clamp(h) + "px");
-  const keep = h => { try { localStorage.setItem(KEY, String(h)); } catch (e) {} };
   const clear = () => { ROOT.style.removeProperty("--panel-h"); try { localStorage.removeItem(KEY); } catch (e) {} };
+  const keep = h => { try { localStorage.setItem(KEY, String(clamp(h))); } catch (e) {} };   // the clamped value: a stored oversized height would overflow the page on the next load
   const el = $("#split"); if (!el) return;
   try { const s = parseInt(localStorage.getItem(KEY)); if (s) put(s); } catch (e) {}
   let y0 = 0, h0 = 0;
@@ -438,6 +443,10 @@ $("#tabs").addEventListener("click", e => { const b = e.target.closest("button[d
   el.addEventListener("keydown", e => {
     if (e.key === "ArrowUp" || e.key === "ArrowDown") { put(read() + (e.key === "ArrowUp" ? 24 : -24)); keep(read()); e.preventDefault(); }
     else if (e.key === "Home") clear();
+  });
+  window.addEventListener("resize", () => {   // a smaller window must not keep the old drag: the grip (and the whole split layout) only lives above 760px of height
+    if (getComputedStyle(el).display === "none") return;
+    try { const s = parseInt(localStorage.getItem(KEY)); put(s || read()); keep(read()); } catch (e) { put(read()); }
   });
 })();
 document.addEventListener("keydown", e => {
