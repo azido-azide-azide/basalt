@@ -335,8 +335,8 @@ tr.live td { color: var(--accent); }
 .scard section[data-sec] { cursor: pointer; }
 .scard section[data-sec]:hover h4 { color: var(--fg); }
 /* the slot popup: one full-size card, so the modal box takes the card's width and the strip its height */
-.mbox.wide { max-width: min(1160px, 94vw); }
-.secfull { height: min(520px, 64vh); }
+.mbox.wide { width: min(1160px, 94vw); max-width: 94vw; }   /* fixed, not fit-content: 3-digit tok/s used to stretch the box mid-decode */
+.secfull { height: min(560px, 68vh); }   /* room for both strips under the full section row */
 .scard.quarter header { padding-bottom: 6px; }
 .scard.half .kv.sm dt { overflow: hidden; text-overflow: ellipsis; }
 .pos { display: flex; align-items: flex-end; gap: 4px; height: 100%; }
