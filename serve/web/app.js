@@ -390,12 +390,24 @@ $("#tabs").addEventListener("click", e => { const b = e.target.closest("button[d
 /* ---- split: the grip between hero and panel trades hero height for panel height; the setting is kept in localStorage ---- */
 (() => {
   const KEY = "basalt.split", ROOT = document.documentElement;
-  const heroFloor = () => parseInt(getComputedStyle(ROOT).getPropertyValue("--hero-floor")) || 340;   // the CSS owns the floor: .hero's min-height
+  const heroFloor = () => parseInt(getComputedStyle(ROOT).getPropertyValue("--hero-floor")) || 340;   // the CSS floor: .hero's min-height, the absolute bottom
+  let fitH = 0, fitAt = 0;   // the height the hero needs to show all of itself; measured, not guessed: the fixed floor let the charts squash past their min-heights and clip against the grip, so the graph-to-grip gap collapsed at the top of a drag (Leon 12-06)
+  const measureFit = () => {   // an off-flow auto-height clone: its grid and flex columns resolve to natural heights, so offsetHeight is exactly hero-min + padding
+    const hero = $(".hero");
+    if (!hero || typeof hero.cloneNode !== "function" || !hero.parentNode) return 0;
+    const c = hero.cloneNode(true);
+    Object.assign(c.style, { position: "absolute", top: "-99999px", left: "0", width: hero.offsetWidth + "px", height: "auto", minHeight: "0", flex: "none", gridTemplateRows: "auto auto", overflow: "visible", visibility: "hidden", pointerEvents: "none" });
+    hero.parentNode.appendChild(c);
+    const h = c.offsetHeight;   // synchronous read, clone removed before anything else can observe it
+    c.remove();
+    return h;
+  };
+  const floor = () => { const t = performance.now(); if (!fitH || t - fitAt > 250) { fitH = measureFit(); fitAt = t; } return Math.max(heroFloor(), fitH); };   // re-measured at ~4 Hz during a drag; content (sub- and legend-lines) changes shape
   const chromeH = () => {   // everything the two boxes share the viewport with: header + grip (its -3px margin pulls it into the hero's box) + footer
     const h = document.querySelector("header.top"), s = $("#split"), f = $(".tail");
     return (h ? h.offsetHeight : 64) + (s ? s.offsetHeight - 3 : 10) + (f ? f.offsetHeight : 36);
   };
-  const clamp = h => Math.round(Math.max(300, Math.min(h, Math.max(320, innerHeight - chromeH() - heroFloor()))));
+  const clamp = h => Math.round(Math.max(300, Math.min(h, Math.max(320, innerHeight - chromeH() - floor()))));
   const read = () => { const v = getComputedStyle(ROOT).getPropertyValue("--panel-h"); return parseInt(v) || 360; };
   const put = h => ROOT.style.setProperty("--panel-h", clamp(h) + "px");
   const clear = () => { ROOT.style.removeProperty("--panel-h"); try { localStorage.removeItem(KEY); } catch (e) {} };
@@ -414,6 +426,7 @@ $("#tabs").addEventListener("click", e => { const b = e.target.closest("button[d
   });
   window.addEventListener("resize", () => {   // a smaller window must not keep the old drag: the grip (and the whole split layout) only lives above 760px of height
     if (getComputedStyle(el).display === "none") return;
+    fitH = 0;   // width drives how tall the columns want to be: the measurement must not be reused across a resize
     try { const s = parseInt(localStorage.getItem(KEY)); put(s || read()); keep(read()); } catch (e) { put(read()); }
   });
 })();
