@@ -391,7 +391,7 @@ $("#tabs").addEventListener("click", e => { const b = e.target.closest("button[d
 (() => {
   const KEY = "basalt.split", ROOT = document.documentElement;
   const heroFloor = () => parseInt(getComputedStyle(ROOT).getPropertyValue("--hero-floor")) || 340;   // the CSS floor: .hero's min-height, the absolute bottom
-  let fitH = 0, fitAt = 0;   // the height the hero needs to show all of itself; measured, not guessed: the fixed floor let the charts squash past their min-heights and clip against the grip, so the graph-to-grip gap collapsed at the top of a drag (Leon 12-06)
+  let fitH = 0, fitAt = 0;   // the height the hero needs to show all of itself; measured, not guessed: the fixed floor let the charts squash past their min-heights and clip against the grip, so the graph-to-grip gap collapsed at the top of a drag
   const measureFit = () => {   // an off-flow auto-height clone: its grid and flex columns resolve to natural heights, so offsetHeight is exactly hero-min + padding
     const hero = $(".hero");
     if (!hero || typeof hero.cloneNode !== "function" || !hero.parentNode) return 0;
