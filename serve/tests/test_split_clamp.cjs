@@ -1,6 +1,6 @@
 "use strict";
-// The split grip must never let the page scroll: the clamp keeps the panel inside
-// viewport - (header + grip + footer) - hero floor, and the CSS floors the hero there.
+// The split grip must never let the page scroll, and never squeeze the hero past its content: the clamp keeps the
+// panel inside viewport - (header + grip + footer) - max(--hero-floor, the hero's measured natural height).
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -104,11 +104,23 @@ assert.equal(store.get("basalt.split"), String(maxed), "the stored drag is the c
 for (let i = 0; i < 40; i++) grip.dispatch("keydown", { key: "ArrowUp", preventDefault() {} });
 assert.ok(panelH() <= maxed, `ArrowUp mowed past the clamp: ${panelH()} > ${maxed}`);
 
+// --- the measured content floor wins over the CSS floor: a hero that needs 480 px keeps its graphs clear of the grip ---
+const hero = getEl(".hero");
+hero.offsetWidth = 1200;
+hero.parentNode = { appendChild() {} };
+hero.cloneNode = () => { const c = makeEl(); c.offsetHeight = 480; c.remove = () => {}; return c; };
+VIEW.h = 1000;
+grip.dispatch("pointerdown", { preventDefault() {}, clientY: 500, pointerId: 1 });
+for (const dy of [200, 600, 1200]) grip.dispatch("pointermove", { clientY: 500 - dy, pointerId: 1 });
+const fitMax = panelH();
+assert.ok(1000 - fitMax - (HEADER_H + GRIP_H - 3 + FOOTER_H) >= 480,
+  `measured floor 480 ignored: panel ${fitMax} leaves the hero ${1000 - fitMax - (HEADER_H + GRIP_H - 3 + FOOTER_H)} px`);
+
 // --- a shorter window re-clamps the stored drag (resize listener); a hidden grip (small-window mode) does not touch it ---
 VIEW.h = 800;
 RESIZE_FNS.forEach(fn => fn());
 const shrunk = panelH();
-assert.ok(shrunk < maxed && shrunk > 0, `resize to 800 should shrink the drag: ${shrunk}`);
+assert.ok(shrunk < fitMax && shrunk > 0, `resize to 800 should shrink the drag: ${shrunk}`);
 assert.ok(VIEW.h - shrunk - (HEADER_H + GRIP_H - 3 + FOOTER_H) >= HERO_FLOOR, "re-clamped drag must keep the hero floor on 800px");
 assert.equal(store.get("basalt.split"), String(shrunk), "the store follows the re-clamped height");
 
