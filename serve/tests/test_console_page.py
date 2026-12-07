@@ -610,6 +610,7 @@ process.stdout.write(JSON.stringify(ctx.out));
         self.assertIn("<b>-</b>", o["hwHtml"])
         self.assertIn("<span>CCD 2</span>", o["hwHtml"])
         self.assertIn("<b>0%</b>", o["hwHtml"])
+        # the fork's bar: kernel sample absent here, so its bytes sit in the lump named "Other"
         self.assertEqual(re.findall(r'title="([^"]+ [\d.]+ GiB)"', o["hwHtml"]),
-                         ["Experts 20.0 GiB", "Other 40.0 GiB", "Available 4.0 GiB"])
+                         ["Experts 20.0 GiB", "Page cache 16.0 GiB", "Other 40.0 GiB", "Free 0.0 GiB"] * 2)
         self.assertIn("<dt>Page cache</dt><dd>16.0", o["hwHtml"])
