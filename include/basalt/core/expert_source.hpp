@@ -480,6 +480,27 @@ private:
         bool register_arena = false;    ///< by a registration with the driver (else a working-set lock)
         std::vector<uint64_t> bounds;   ///< where a refused registration may be cut
     } pending_complement_;
+    /// Overlap pin: as the complement's expert writes land, a thread registers `at`'s ranges with the driver in
+    /// ascending order, so the copy stays a registered PREFIX while the reads run; pin_landed_complement joins the
+    /// thread, registers any landed range it did not reach and locks the tail - the same RamPin the bulk pin gives.
+    struct LandingPinner {
+        std::vector<uint64_t> at;                 ///< range starts, the padded end last
+        std::vector<uint64_t> expect;             ///< bytes of complement writes each range must see
+        std::unique_ptr<std::atomic<uint64_t>[]> landed;   ///< per range: bytes written so far
+        std::vector<const uint8_t*> dev;          ///< per range: the device alias once registered (null before)
+        std::atomic<uint64_t> done_bytes{0};      ///< the registered prefix
+        std::atomic<bool> stop{false};
+        uint64_t cap = ~uint64_t(0);              ///< the host pin budget: ranges ending past it stay unregistered
+        std::mutex mu;
+        std::condition_variable cv;
+        std::thread th;
+        bool expecting = false;                   ///< plan ranges are being counted (the loader has not run yet)
+        bool active = false;                      ///< the thread runs
+    } landing_;
+    void note_landed_range(const uint8_t* dest, uint64_t len);
+    void start_landing_pinner();
+    void stop_landing_pinner();
+    RamPin finish_landing_pinner(void* arena, const uint8_t** device);
     /// Pins the landed copy: registered (mapped) where the driver takes it, the rest locked in the working set.
     void pin_landed_complement();
     /// Frees a copy whose reads failed.
