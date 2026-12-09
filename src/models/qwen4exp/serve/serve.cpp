@@ -241,19 +241,17 @@ void Engine::warm_prompt_path(Session& s) {
     // Keep explicit and ordinary auto chunks warm at their own shapes. Only cap oversized auto warmups before READY.
     constexpr int64_t kWarmChunk = 16384;
     const int64_t chunk = o.prefill_auto ? std::min<int64_t>(o.prefill_chunk, kWarmChunk) : o.prefill_chunk;
-    int64_t n1 = std::min<int64_t>(chunk + 1, cap), n2 = std::min<int64_t>(chunk / 2 + 257, cap);
-    // Exercise the small prefill just beyond the default verifier cutoff before
-    // READY. Neither large prompt loads all the kernels used by a short turn.
+    int64_t n1 = std::min<int64_t>(chunk + 1, cap);
+    // Keep the fork's single large-shape pass; upstream's short-read warmup is independent of the half-width pass.
     int64_t small = basalt::model::flag_default::short_read + 2;
     const bool warmed_small = df_on && !mtp_on && !multi_gpu && ver.zero_doorbell() &&
-                              o.short_read < small - 1 && small < n1 && small < n2 && pass(small);
+                              o.short_read < small - 1 && small < n1 && pass(small);
     const bool a = pass(n1);
-    const bool b = pass(n2);
     drive.d.usage = usage;
     cudaDeviceSynchronize();
     (void) cudaGetLastError();
-    basalt::log::info("basalt serve", "prompt path warmup: %lld and %lld tokens (%s), short warmup %lld tokens in %.1f s",
-                      (long long) n1, (long long) n2, a && b ? "both read" : "one or both skipped",
+    basalt::log::info("basalt serve", "prompt path warmup: %lld tokens (%s), short warmup %lld tokens in %.1f s",
+                      (long long) n1, a ? "read" : "skipped",
                       (long long) (warmed_small ? small : 0),
                       std::chrono::duration<double>(Clock::now() - t0).count());
 }
