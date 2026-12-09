@@ -95,6 +95,7 @@ struct LoadItem {
                                       ///< the plan), instead of its destination's: `n-gram table`
     std::shared_ptr<const HostSpan> span{};   ///< what `host` is planned in, while another thread backs it
     Completion ready{};
+    std::function<void(const uint8_t* dest, uint64_t len)> on_range;  ///< after each task writes [dest,dest+len) to host
 };
 
 /// An ordered list of items over a set of files.
