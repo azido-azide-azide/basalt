@@ -333,6 +333,7 @@ bool FileExpertSource::plan_cache_complement(
                 return false;
             }
         }
+    stop_landing_pinner();
         host = (const uint8_t*) arena;
     }
 
@@ -361,6 +362,22 @@ bool FileExpertSource::plan_cache_complement(
     // evicts anything; ranges that are not block-aligned, or a file system without unbuffered reads, take the mapped copy.
     // The GPU cache's experts kept here for the prompt path's loan are counted by its fill; experts left on the file are
     // not placed at all.
+    // The overlap pin: count the expected bytes per registration range as the items are added, and let a thread
+    // register the ranges the loader fills while the rest of the file is still being read.
+    if (register_arena && !allocation.allocation_pinned() && bytes > 0 && bounds.size() >= 2) {
+        std::string cap_why;
+        uint64_t lim = ~uint64_t(0);
+        if (host_pin_budget(lim, cap_why)) landing_.cap = lim;   // the same allowance the bulk pin would apply
+        if (landing_.cap >= bounds[1]) {
+            landing_.at = bounds;
+            landing_.expect.assign(bounds.size() - 1, 0);
+            landing_.dev.assign(bounds.size() - 1, nullptr);
+            landing_.landed.reset(new std::atomic<uint64_t>[bounds.size() - 1]());
+            landing_.done_bytes = 0;
+            landing_.stop = false;
+            landing_.expecting = true;
+        }
+    }
     const int load_file = fd_ >= 0 ? load_plan.file_fd(fd_) : load_plan.file(path_);   // the path when the descriptor did not open
     uint64_t read_bytes = 0;
     for (int64_t layer = 0; layer < n_layers_; ++layer)
@@ -373,6 +390,14 @@ bool FileExpertSource::plan_cache_complement(
             it.bytes = blob_bytes_at(layer, expert);
             it.host = (uint8_t*) host + offsets[index];
             it.count = on_gpu[index] ? 0 : it.bytes;
+            if (landing_.expecting) {
+                const uint64_t o0 = offsets[index], o1 = o0 + it.bytes;
+                auto& at = landing_.at;
+                size_t w = (size_t) (std::upper_bound(at.begin(), at.end(), o0) - at.begin()) - 1;
+                for (; w + 1 < at.size() && at[w] < o1; ++w)
+                    landing_.expect[w] += std::min(o1, at[w + 1]) - std::max(o0, at[w]);
+                it.on_range = [this](const uint8_t* dest, uint64_t n) { note_landed_range(dest, n); };
+            }
             read_bytes += it.bytes;
             load_plan.add(it);
         }
@@ -381,6 +406,7 @@ bool FileExpertSource::plan_cache_complement(
                                             register_arena, std::move(bounds)};
     load_plan.after_reads([this](std::string&) { pin_landed_complement(); return true; });
     complement_arena_ = arena;
+    if (landing_.expecting) start_landing_pinner();   // registers ranges as their bytes land (uses complement_arena_)
     complement_allocation_ = std::move(allocation);
     complement_host_ = host;
     complement_device_ = nullptr;
@@ -408,6 +434,114 @@ bool FileExpertSource::plan_cache_complement(
     return true;
 }
 
+void FileExpertSource::note_landed_range(const uint8_t* dest, uint64_t len) {
+    if (!landing_.active || complement_arena_ == nullptr) return;
+    const uint64_t lo = (uint64_t) (dest - (const uint8_t*) complement_arena_), hi = lo + len;
+    auto& at = landing_.at;
+    if (lo >= at.back()) return;
+    size_t w = (size_t) (std::upper_bound(at.begin(), at.end(), lo) - at.begin()) - 1;
+    bool ready = false;
+    for (; w + 1 < at.size() && at[w] < hi; ++w) {
+        const uint64_t o = std::min(hi, at[w + 1]) - std::max(lo, at[w]);
+        if (landing_.landed[w].fetch_add(o, std::memory_order_acq_rel) + o >= landing_.expect[w]) ready = true;
+    }
+    if (ready) { std::lock_guard<std::mutex> lk(landing_.mu); landing_.cv.notify_all(); }
+}
+
+void FileExpertSource::start_landing_pinner() {
+    landing_.active = true;
+    landing_.expecting = false;
+    landing_.th = std::thread([this] {
+        const unsigned flags = cudaHostRegisterPortable | cudaHostRegisterMapped;
+        auto& at = landing_.at;
+        for (size_t i = 0; i + 1 < at.size(); ++i) {
+            if (at[i + 1] > landing_.cap) break;   // over the pin budget: the finish locks the tail from here
+            {
+                std::unique_lock<std::mutex> lk(landing_.mu);
+                landing_.cv.wait(lk, [this, i] { return landing_.stop.load() ||
+                    landing_.landed[i].load(std::memory_order_acquire) >= landing_.expect[i]; });
+                if (landing_.stop) return;
+            }
+            void* p = (uint8_t*) complement_arena_ + at[i];
+            const cudaError_t e = cudaHostRegister(p, (size_t) (at[i + 1] - at[i]), flags);
+            if (e != cudaSuccess) {
+                landing_.cap = at[i];   // the stop the bulk path would take at this range: the rest is locked
+                (void) cudaGetLastError();
+                std::lock_guard<std::mutex> lk(landing_.mu);
+                landing_.cv.notify_all();
+                return;
+            }
+            void* d = nullptr;
+            if (cudaHostGetDevicePointer(&d, p, 0) == cudaSuccess && d != nullptr) landing_.dev[i] = (const uint8_t*) d;
+            landing_.done_bytes.store(at[i + 1]);
+        }
+        std::lock_guard<std::mutex> lk(landing_.mu);
+        landing_.cv.notify_all();
+    });
+}
+
+void FileExpertSource::stop_landing_pinner() {
+    {
+        std::lock_guard<std::mutex> lk(landing_.mu);
+        landing_.stop = true;
+    }
+    landing_.cv.notify_all();
+    if (landing_.th.joinable()) landing_.th.join();
+    landing_.active = false;
+    landing_.expecting = false;
+}
+
+RamPin FileExpertSource::finish_landing_pinner(void* arena, const uint8_t** device) {
+    // Join the pinner, then resume the bulk pin's slice loop where its prefix stopped (every read has landed by
+    // now) and lock the tail the registration never covers - a RamPin the caller cannot tell from pin_ram's.
+    stop_landing_pinner();
+    RamPin p;
+    const uint64_t register_bytes = complement_allocation_.capacity();
+    const uint64_t lock_bytes = complement_allocation_.bytes();
+    const unsigned flags = cudaHostRegisterPortable | cudaHostRegisterMapped;
+    auto& at = landing_.at;
+    p.sliced = true;
+    const uint64_t done = std::min(landing_.done_bytes.load(), register_bytes);
+    size_t next = 0;
+    while (next + 1 < at.size() && at[next + 1] <= done) {
+        p.slice_starts.push_back(at[next]);
+        if (device) p.slice_devices.push_back(landing_.dev[next]);
+        ++next;
+    }
+    p.registered_bytes = done;
+    p.capped = landing_.cap < register_bytes;
+    if (p.capped) { p.cap = landing_.cap; p.refused = "over the pin budget"; }
+    for (size_t i = next; i + 1 < at.size(); ++i) {
+        if (at[i + 1] > register_bytes || (p.capped && at[i + 1] > p.cap)) break;
+        void* q = (uint8_t*) arena + at[i];
+        const cudaError_t e = cudaHostRegister(q, (size_t) (at[i + 1] - at[i]), flags);
+        if (e != cudaSuccess) {
+            p.refused = cudaGetErrorString(e);
+            (void) cudaGetLastError();
+            break;
+        }
+        void* d = nullptr;
+        if (device) p.slice_devices.push_back(
+            cudaHostGetDevicePointer(&d, q, 0) == cudaSuccess && d != nullptr ? (const uint8_t*) d : nullptr);
+        p.slice_starts.push_back(at[i]);
+        p.registered_bytes = at[i + 1];
+    }
+    p.slices = p.slice_starts.size();
+    if (device && !p.slice_devices.empty()) *device = p.slice_devices.front();
+    if (p.registered_bytes == register_bytes) p.refused.clear();
+    if (p.registered_bytes < lock_bytes) {
+        if constexpr (basalt::platform::kBoundHostRegistration) {
+            p.lock_note = "none (kept pageable)";
+        } else {
+            p.lock_off = p.registered_bytes;
+            const auto lr = basalt::platform::lock_resident((uint8_t*) arena + p.lock_off, lock_bytes - p.lock_off);
+            p.locked_bytes = lr.locked_bytes;
+            p.lock_note = lr.note;
+        }
+    }
+    return p;
+}
+
 void FileExpertSource::pin_landed_complement() {
     PendingComplement& pc = pending_complement_;
     if (!pc.pin_after_reads) return;
@@ -421,7 +555,8 @@ void FileExpertSource::pin_landed_complement() {
     std::string& note = pc.note;
     const auto reg_t0 = std::chrono::steady_clock::now();
     if (pc.register_arena) {
-        RamPin rp = pin_ram(complement_allocation_, pc.bounds, /*mapped=*/true, &device);
+        RamPin rp = landing_.active ? finish_landing_pinner(arena, &device)
+                                    : pin_ram(complement_allocation_, pc.bounds, /*mapped=*/true, &device);
         if (rp.allocation_backed) {
             partial_pin = bytes;
             note = "CUDA-pinned through host VMM";
@@ -468,6 +603,7 @@ uint64_t FileExpertSource::pin_pending() const {
 }
 
 void FileExpertSource::release_complement() {
+    stop_landing_pinner();
     if (complement_arena_ == nullptr) return;
     if (complement_allocation_.allocation_pinned()) complement_allocation_.reset();
     else if (pending_complement_.pinned_ok) (void) cudaFreeHost(complement_arena_);
