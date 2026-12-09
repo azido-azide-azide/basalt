@@ -243,14 +243,13 @@ void Engine::warm_prompt_path(Session& s) {
     // Keep explicit and ordinary auto chunks warm at their own shapes. Only cap oversized auto warmups before READY.
     constexpr int64_t kWarmChunk = 16384;
     const int64_t chunk = o.prefill_auto ? std::min<int64_t>(o.prefill_chunk, kWarmChunk) : o.prefill_chunk;
-    const int64_t n1 = std::min<int64_t>(chunk + 1, cap), n2 = std::min<int64_t>(chunk / 2 + 257, cap);
+    const int64_t n1 = std::min<int64_t>(chunk + 1, cap);
     const bool a = pass(n1);
-    const bool b = pass(n2);
     drive.d.usage = usage;
     cudaDeviceSynchronize();
     (void) cudaGetLastError();
-    basalt::log::info("basalt serve", "prompt path warmed by two internal prompts of %lld and %lld tokens (%s) in %.1f s",
-                      (long long) read_n[0], (long long) read_n[1], a && b ? "both read" : "one or both skipped",
+    basalt::log::info("basalt serve", "prompt path warmed by one internal prompt of %lld tokens (%s) in %.1f s",
+                      (long long) read_n[0], a ? "read" : "skipped",
                       std::chrono::duration<double>(Clock::now() - t0).count());
 }
 
