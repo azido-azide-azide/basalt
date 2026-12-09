@@ -66,6 +66,7 @@ struct LoadItem {
     const char* part = nullptr;      ///< a part of the start's total of its own, by this name (a string that outlives
                                       ///< the plan), instead of its destination's: `n-gram table`
     Completion ready{};
+    std::function<void(const uint8_t* dest, uint64_t len)> on_range;  ///< after each task writes [dest,dest+len) to host
 };
 
 /// An ordered list of items over a set of files.

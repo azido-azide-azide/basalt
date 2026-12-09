@@ -846,6 +846,7 @@ bool Loader::run(const LoadPlan& plan, std::string& err) {
                     if (src == nullptr) { fail("short read at file offset " + std::to_string(pos)); break; }
                     convert(it.conv, src, t.len, dst);
                 }
+                if (it.on_range) it.on_range(dst, out_len);   // incremental pin: this range has landed
                 if (t.remaining && t.remaining->fetch_sub(1, std::memory_order_acq_rel) == 1) (*it.ready)();
             } else {
                 DevState* ds = dev_state(it.device);
