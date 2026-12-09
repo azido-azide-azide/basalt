@@ -357,6 +357,7 @@ void FileExpertSource::close() {
     std::lock_guard<std::mutex> g(advise_mu_);
     advise_worker_.reset();   // stop and join before clearing the source buffers
     repin_join();
+    stop_landing_pinner();
     if (complement_arena_ != nullptr) {
         if (complement_allocation_.allocation_pinned()) complement_allocation_.reset();
         else if (complement_pinned_ && !complement_partial_) (void) cudaFreeHost(complement_arena_);
