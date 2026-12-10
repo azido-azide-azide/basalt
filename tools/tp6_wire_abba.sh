@@ -129,9 +129,18 @@ fi
 R="$OUT/results"
 
 # ------------------------------------------------------------------ logging
-log()  { echo "[$(date -Is)] $*" | tee -a "$OUT/abba.log" 2>/dev/null || echo "[$(date -Is)] $*"; }
-warn() { echo "[$(date -Is)] WARN: $*" | tee -a "$OUT/abba.log" 2>/dev/null || echo "[$(date -Is)] WARN: $*"; }
-err()  { echo "[$(date -Is)] ERROR: $*" | tee -a "$OUT/abba.log" 2>/dev/null || echo "[$(date -Is)] ERROR: $*"; }
+# stdout once + append to $OUT/abba.log only when it exists. (No `tee || echo`:
+# with a missing WINDOW_DIR, tee still passes stdout through AND the fallback
+# fires, printing every line twice.)
+_logline() {
+  local m="[$(date -Is)] $*"
+  printf '%s\n' "$m"
+  if [ -d "$OUT" ]; then printf '%s\n' "$m" >> "$OUT/abba.log" 2>/dev/null || true; fi
+  return 0
+}
+log()  { _logline "$@"; }
+warn() { _logline "WARN: $@"; }
+err()  { _logline "ERROR: $@"; }
 die()  { err "$*"; exit 1; }
 
 # ============================================================================
