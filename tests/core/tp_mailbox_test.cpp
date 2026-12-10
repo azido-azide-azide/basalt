@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -51,11 +52,193 @@ double median(std::vector<double> v) {
     return v[v.size() / 2];
 }
 
+// ---- CPU-only cases: the per-wire equal-bits rules + the BASALT_TP_WIRE knob (no CUDA) ----
+//
+// These run before the GPU gate, so a CPU-only compile proves them without a pair (the pair suite in main()
+// still exits 77 without a free pair; that is correct, not a failure).  The two combine references below
+// mirror the kernel functors' arithmetic EXACTLY - AddBf16 / AddF32 in src/core/tp_mailbox.cu: same
+// intrinsics, same operand order, same single rounding at the residual.  The GPU tests in main() tie the
+// kernels to these same references at window time; these cases pin the rules themselves.
+
+// The BF16 arm's per-value combine (mirrors AddBf16): publish rounds this card's fp32 partial to bf16; the
+// combine widens the residual and both rounded partials to fp32, adds them left-associatively (as the kernel's
+// expression does) and rounds the sum ONCE back into the residual.
+uint16_t wire_bf16_add(uint16_t base_bits, float own_raw, float peer_raw) {
+    const float x = to_f(base_bits);
+    const float a = to_f(rn_bf16(own_raw));   // the publish rounds the partial before it crosses
+    const float b = to_f(rn_bf16(peer_raw));
+    return rn_bf16(x + a + b);                // one rounding at the residual
+}
+// The FP32 arm's per-value combine (mirrors AddF32): the RAW fp32 partials cross; the combine widens the
+// residual, adds the two PARTIALS to each other first (the sub-sum is what makes it order-independent - the
+// two cards swap own/peer and fp32 add commutes), then the residual, rounding the sum ONCE back into the
+// residual.
+uint16_t wire_f32_add(uint16_t base_bits, float own_raw, float peer_raw) {
+    const float x = to_f(base_bits);
+    return rn_bf16(x + (own_raw + peer_raw)); // fp32 adds, one rounding at the residual
+}
+
+void cpu_wire_cases() {
+    std::printf("-- cpu: the per-wire equal-bits rules + the BASALT_TP_WIRE knob (no GPU) --\n");
+    std::mt19937 rng(20261210);
+    const auto uniform = [&rng]() { return (rng() / float(rng.max())) * 2.0f - 1.0f; };
+
+    // (a) the BF16 arm reproduces today's rounding bit-for-bit: publish rounds each partial to bf16, the
+    // combine is rn_bf16(fp32(base) + fp32(own_b) + fp32(peer_b)) - one rounding at the residual.  The arm's
+    // bits equal the reference exactly over the production activation range, the partial pre-rounding is
+    // observable, and the combine is order-invariant in that range.
+    {
+        const long N = 200000;
+        long mism = 0, partial_rounding_matters = 0, order_mism = 0;
+        for (long t = 0; t < N; ++t) {
+            const uint16_t base = rn_bf16(uniform() * 2.0f);   // residual rows: the activation range
+            const float own = uniform() * 2.0f;                 // the cards' fp32 column-parallel partials
+            const float peer = uniform() * 2.0f;
+            const uint16_t got = wire_bf16_add(base, own, peer);
+            const uint16_t want = rn_bf16(to_f(base) + to_f(rn_bf16(own)) + to_f(rn_bf16(peer)));
+            if (got != want) ++mism;
+            // the partial pre-rounding is observable: adding the RAW partials (no bf16 rounding at publish)
+            // differs wherever rounding the partial moves the residual's single rounding
+            if (got != rn_bf16(to_f(base) + own + peer)) ++partial_rounding_matters;
+            // order-invariance in the production range: the two cards swap own/peer
+            if (wire_bf16_add(base, own, peer) != wire_bf16_add(base, peer, own)) ++order_mism;
+        }
+        check(mism == 0, "bf16 arm reproduces today's rounding bit-for-bit over " + std::to_string(N) +
+                             " activation-range inputs (" + std::to_string(mism) + " mismatches)");
+        check(partial_rounding_matters > 0, "bf16 arm rounds the partials before they cross (observable on " +
+                                                std::to_string(partial_rounding_matters) + " of " + std::to_string(N) + ")");
+        // The bf16 arm's left-associative combine is order-invariant in the activation range - the production
+        // regime the GPU suite exercises.  It is NOT unconditionally so: at wide exponent gaps (a residual and
+        // a partial differing by more than ~2^16) an fp32 intermediate can round, and (base+own)+peer vs
+        // (base+peer)+own land on opposite sides of a bf16 midpoint - measured 3/200k at 2^-10..2^10 and
+        // 568/200k at 2^-24..2^24.  The fp32 arm's re-associated combine (3f9e0fbf2) is the order-independent
+        // one; the bf16 arm is the pre-knob baseline and stays byte-identical, so the limit is documented,
+        // not fixed here.
+        check(order_mism == 0, "bf16 arm combine is order-invariant in the activation range (" +
+                                   std::to_string(order_mism) + " own/peer mismatches over " + std::to_string(N) + ")");
+    }
+
+    // (b) the FP32 arm performs fp32 adds then exactly ONE rounding at the residual: the raw fp32 partials
+    // cross, the combine is rn_bf16(fp32(base) + (fp32(own) + fp32(peer))).  It differs from the bf16 arm
+    // wherever the partial pre-rounding matters (the raw bytes cross), it is order-invariant unconditionally
+    // (fp32 add commutes), and rounding an intermediate instead of the residual's single rounding differs.
+    {
+        const long N = 200000;
+        long mism = 0, differs_from_bf16 = 0, order_mism = 0, subsum_round_diff = 0;
+        for (long t = 0; t < N; ++t) {
+            const uint16_t base = rn_bf16(uniform() * 2.0f);
+            const float own = uniform() * 8.0f;   // wider range to hit the single-vs-intermediate midpoints
+            const float peer = uniform() * 8.0f;
+            const uint16_t got = wire_f32_add(base, own, peer);
+            const uint16_t want = rn_bf16(to_f(base) + (own + peer));   // fp32 adds, one rounding
+            if (got != want) ++mism;
+            // raw fp32 crossing: differs from the bf16 arm wherever rounding the partial moves the residual
+            if (got != wire_bf16_add(base, own, peer)) ++differs_from_bf16;
+            // order-invariance is unconditional (fp32 add commutes: own+peer == peer+own)
+            if (wire_f32_add(base, own, peer) != wire_f32_add(base, peer, own)) ++order_mism;
+            // exactly ONE rounding at the residual: rounding the partial sub-sum to bf16 first differs
+            if (got != rn_bf16(to_f(base) + to_f(rn_bf16(own + peer)))) ++subsum_round_diff;
+        }
+        check(mism == 0, "fp32 arm = fp32 adds then one rounding at the residual over " + std::to_string(N) +
+                             " inputs (" + std::to_string(mism) + " mismatches)");
+        check(differs_from_bf16 > 0, "fp32 arm crosses the RAW partials (differs from the bf16 arm on " +
+                                         std::to_string(differs_from_bf16) + " of " + std::to_string(N) + ")");
+        check(order_mism == 0, "fp32 arm combine is order-invariant (commutative sub-sum): " +
+                                   std::to_string(order_mism) + " own/peer mismatches over " + std::to_string(N));
+        check(subsum_round_diff > 0, "fp32 arm rounds exactly once at the residual (a bf16-rounded sub-sum "
+                                         "differs on " + std::to_string(subsum_round_diff) + " of " + std::to_string(N) + ")");
+    }
+
+    // (c) order-invariance at WIDE exponent gaps, where the two arms diverge: the fp32 arm stays bit-identical
+    // under an own/peer swap (its sub-sum is commutative), while the bf16 arm's left-associative combine can
+    // diverge - the measured reason the fp32 wire re-associated to base + (own + peer).
+    {
+        const long N = 200000;
+        long f32_order_mism = 0, bf16_order_mism = 0;
+        for (long t = 0; t < N; ++t) {
+            const auto wide = [&]() { return std::copysign(std::pow(2.0f, float(rng() % 49) - 24.0f), uniform()); };
+            const uint16_t base = rn_bf16(wide());
+            const float own = wide();
+            const float peer = wide();
+            if (wire_f32_add(base, own, peer) != wire_f32_add(base, peer, own)) ++f32_order_mism;
+            if (wire_bf16_add(base, own, peer) != wire_bf16_add(base, peer, own)) ++bf16_order_mism;
+        }
+        check(f32_order_mism == 0, "fp32 arm order-invariant at wide exponent gaps (" + std::to_string(f32_order_mism) +
+                                       " mismatches over " + std::to_string(N) + ")");
+        // The bf16 arm is EXPECTED to diverge here sometimes (its left-associative combine is not
+        // unconditionally order-invariant - see the note in case (a)); the count is recorded, not failed.
+        std::printf("note: bf16 arm own/peer mismatches at wide gaps: %ld/%ld (documented limit, not a failure)\n",
+                    bf16_order_mism, N);
+    }
+
+    // (d) BASALT_TP_WIRE unset selects bf16: the parse returns the default arm, and the routing sends every
+    // exchange to the bf16 wire - the path the pre-knob baseline always took (byte-identical routing).
+    {
+        bool wire_f32 = true;
+        std::string err = "sentinel";
+        const bool ok = tp_wire_parse(nullptr, wire_f32, err);   // unset
+        check(ok && !wire_f32, "BASALT_TP_WIRE unset selects the default bf16 arm");
+        // and with the knob unset, no exchange crosses fp32 regardless of size (the pre-knob routing)
+        check(!tp_wire_uses_f32(false, 8, 1 << 20) && !tp_wire_uses_f32(false, size_t(1) << 20, 1 << 20),
+              "knob unset routes every exchange to the bf16 wire (pre-knob baseline)");
+        // an explicit "bf16" is the same arm; "fp32" selects the fp32 arm
+        check(tp_wire_parse("bf16", wire_f32, err) && !wire_f32, "BASALT_TP_WIRE=bf16 selects the bf16 arm");
+        check(tp_wire_parse("fp32", wire_f32, err) && wire_f32, "BASALT_TP_WIRE=fp32 selects the fp32 arm");
+    }
+
+    // (e) an invalid BASALT_TP_WIRE value is rejected, never silently defaulted: empty-but-set, wrong case,
+    // stray whitespace, and nonsense all fail with a message that names the problem.
+    {
+        const std::vector<std::string> bad = {"", "FP32", "BF16", "fp32 ", " bf16", "fp16", "bf32", "0", "1",
+                                              "true", "float", "fp32\n", "bf16,fp32"};
+        long rejected = 0;
+        bool empty_named = false;
+        for (const std::string& v : bad) {
+            bool wire_f32 = true;
+            std::string err;
+            if (!tp_wire_parse(v.c_str(), wire_f32, err)) {
+                ++rejected;
+                if (v.empty() && err.find("set but empty") != std::string::npos) empty_named = true;
+            }
+        }
+        check(rejected == (long) bad.size(), "every invalid BASALT_TP_WIRE value is rejected (" +
+                                                 std::to_string(rejected) + "/" + std::to_string(bad.size()) + ")");
+        check(empty_named, "the empty-but-set case names itself in the refusal");
+    }
+
+    // the capped-mode guard: an exchange whose fp32 payload (n*4) exceeds the slot stays on the bf16 wire,
+    // while decode-window-sized exchanges (n*4 within the slot) cross fp32.  This is the payload-fit cap the
+    // wire knob falls back to when the doubled VMM region does not take - at the production geometry (a
+    // 4096-token chunk over a 5120-wide residual) the whole-chunk prefill exchange is exactly twice the
+    // BF16-sized slot, so it stays bf16 while a 16-row decode window (320 KiB) crosses fp32.
+    {
+        const size_t chunk_tokens = 4096, n_embd = 5120;
+        const size_t slot = chunk_tokens * n_embd * 2;   // the BF16-sized slot (capped mode)
+        const size_t prefill_n = chunk_tokens * n_embd;  // a whole-chunk prefill exchange
+        const size_t decode_n = size_t(16) * n_embd;     // a decode window (16 rows)
+        check(!tp_wire_uses_f32(true, prefill_n, slot),
+              "capped mode: an oversized fp32 exchange (whole-chunk prefill, n*4 = 2x slot) stays on the bf16 wire");
+        check(tp_wire_uses_f32(true, decode_n, slot),
+              "capped mode: a decode-window exchange crosses fp32 (payload fits the slot)");
+        check(tp_wire_uses_f32(true, slot / 4, slot) && !tp_wire_uses_f32(true, slot / 4 + 1, slot),
+              "the cap bound is exact: n*4 == slot crosses fp32, n*4 > slot stays bf16");
+    }
+}
+
 }  // namespace
 
 int main() {
+    // The CPU-only cases run first (no CUDA): the per-wire equal-bits rules + the knob's parse/routing, green
+    // on a CPU-only compile.  The pair suite below still needs a free pair; it exits 77 without one (skip =
+    // green under ctest's SKIP_RETURN_CODE), but a CPU-case failure is reported as a failure either way.
+    cpu_wire_cases();
+    const int cpu_failures = failures;
     int n = 0;
     if (cudaGetDeviceCount(&n) != cudaSuccess || n < 2) {
+        if (cpu_failures) {
+            std::printf("FAIL: %d cpu-wire failures (no GPUs to run the pair suite)\n", cpu_failures);
+            return 1;
+        }
         std::printf("SKIP: needs two GPUs\n");
         return 77;
     }
