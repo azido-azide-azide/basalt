@@ -95,9 +95,8 @@ function hoverChart(el, a, yf) {
   const paint = () => {
     let g = el.querySelector(".hv");
     const svg = el.querySelector("svg"), i = el._i;
-    const strip = el._pin ? el.closest(".strip") : null;   // a pinned note covers the header's secondary stat: yield it while hovering
-    if (strip) strip.classList.toggle("hov", i != null);
-    if (i == null || !svg) { if (g) g.remove(); const nt0 = el.querySelector(".hv-note"); if (nt0) nt0.hidden = true; return; }
+    const strip = el.closest(".strip");
+    if (i == null || !svg) { if (g) g.remove(); const nt0 = el.querySelector(".hv-note"); if (nt0) nt0.hidden = true; if (strip) strip.querySelectorAll(".sh > span.obstructed").forEach(s => s.classList.remove("obstructed")); return; }
     const v = a[i], max = +svg.dataset.max, x = i / (a.length - 1) * 100, ago = a.length - 1 - i;
     if (!g) { g = document.createElement("div"); g.className = "hv"; g.innerHTML = `<i></i><b></b><span></span>`; el.append(g); }
     const sr = svg.getBoundingClientRect(), er = el.getBoundingClientRect();   // offsetLeft is an HTMLElement property - an svg has none
@@ -112,6 +111,17 @@ function hoverChart(el, a, yf) {
       if (!nt) { nt = document.createElement("span"); nt.className = "hv-note"; el.append(nt); }
       nt.textContent = label; nt.hidden = false;
     } else text(g.children[2], label);
+    if (strip) {   // only the header text the detail actually crosses steps aside - the rest of the line stays readable.
+      // the compare is against each span's TEXT box, not its element box: the legend span is flex:1 and its empty tail
+      // reaching under the detail must not hide the legend
+      const det = el._pin ? el.querySelector(".hv-note") : g.children[2];
+      const dr = det.getBoundingClientRect();
+      strip.querySelectorAll(".sh > span").forEach(s => {
+        const rg = document.createRange(); rg.selectNodeContents(s);
+        const hr = rg.getBoundingClientRect(); rg.detach();
+        s.classList.toggle("obstructed", !(dr.right < hr.left || dr.left > hr.right || dr.bottom < hr.top || dr.top > hr.bottom));
+      });
+    }
   };
   el._paint = paint;
   if (!el._hover) {

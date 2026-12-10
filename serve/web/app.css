@@ -148,7 +148,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100
    the popup's strips are tall and float the detail at the pointer like the hero charts (no data-pin) */
 .strip .sc[data-pin] .hv span { display: none; }
 .strip .sc .hv-note { position: absolute; top: -17px; right: -32px; white-space: nowrap; text-align: right; font: 11px/1 var(--font-mono); color: var(--fg); pointer-events: none; }
-.strip.hov .sh span:nth-child(2) { visibility: hidden; }   /* the corner note replaces the header's avg tok/window for the hover */
+.strip .sh > span.obstructed { visibility: hidden; }   /* the one header span the hover detail crosses steps aside; the rest of the line stays */
 /* and a short strip drops its axis numbers before they collide: the mid guide first, then the 0 - the max never moves */
 .strip .sc.tight .tk.mid { display: none; }
 .strip .sc.bare .tk.zero { display: none; }
