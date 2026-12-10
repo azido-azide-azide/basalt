@@ -104,6 +104,11 @@ model::Result Loaded::attach_tp_pair(const model::LoadRequest& req) {
     o.draft = false;
     o.vision = false;
     o.mmproj = {};
+    // The peer's session keeps its cells and state whole: the KV pool's on-demand backing runs through the
+    // main session's kv_back alone, so a pooled peer's elastic regions would never be backed and its state
+    // would be written into unmapped VA. The rank-1 room gate below already prices the whole non-pooled
+    // session (need1), which is what this makes the session build.
+    o.kv_pool = false;
     dense::Weights w1 = std::move(peer_w1_);
     w1.embd = w0_embd_;    // the pointer rank 0 reads (mapped host memory where the mapping took, its VRAM copy
                            // otherwise): rank 1's plan carries the same one, as the pair's prompt pass runs on rank 0
