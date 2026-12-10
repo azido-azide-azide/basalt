@@ -176,6 +176,191 @@ int main() {
         cudaFree(b1);
     }
 
+    // ---- TP-6: the FP32-wire fused add (BASALT_TP_WIRE=fp32).  base = bf16(fp32(base) + fp32(mine0) + fp32(mine1))
+    // with the RAW fp32 partials crossing the wire (no per-partial BF16 rounding); the combine order (base, own,
+    // peer) and the single rounding at the residual are the BF16 wire's.  Equal bits on both cards, equal to the
+    // host model - on both payload transports, at the geometry bounds, and against a kind disagreement.
+    {
+        // (1) the device path: three rounds, equal to the host reference, equal bits on both cards
+        const size_t nval = 640 * 4;   // a multiple of four (the fp32 vector width); 2560 values = 10 KiB of wire
+        std::vector<float> m0(nval), m1(nval);
+        std::vector<uint16_t> base(nval);
+        for (size_t i = 0; i < nval; ++i) {
+            m0[i] = (rng() / float(rng.max())) * 4.0f - 2.0f;
+            m1[i] = (rng() / float(rng.max())) * 4.0f - 2.0f;
+            base[i] = rn_bf16((rng() / float(rng.max())) * 8.0f - 4.0f);
+        }
+        std::vector<uint16_t> want(nval);
+        for (size_t i = 0; i < nval; ++i)
+            want[i] = rn_bf16((to_f(base[i]) + m0[i]) + m1[i]);   // (base + own) + peer, one rounding at the residual
+        float *d0, *d1;
+        uint16_t *b0, *b1;
+        cudaSetDevice(0);
+        cudaMalloc(&d0, nval * 4);
+        cudaMalloc(&b0, nval * 2);
+        cudaMemcpy(d0, m0.data(), nval * 4, cudaMemcpyHostToDevice);
+        cudaMemcpy(b0, base.data(), nval * 2, cudaMemcpyHostToDevice);
+        cudaSetDevice(1);
+        cudaMalloc(&d1, nval * 4);
+        cudaMalloc(&b1, nval * 2);
+        cudaMemcpy(d1, m1.data(), nval * 4, cudaMemcpyHostToDevice);
+        cudaMemcpy(b1, base.data(), nval * 2, cudaMemcpyHostToDevice);
+        bool ok = true;
+        for (int round = 0; round < 3; ++round) {
+            slot = (slot + 1) % kSlots;
+            cudaSetDevice(1);
+            ok = ok && mb.exchange_add_f32(1, slot, d1, b1, nval, s1, err);
+            cudaSetDevice(0);
+            ok = ok && mb.exchange_add_f32(0, slot, d0, b0, nval, s0, err);
+            cudaStreamSynchronize(s1);
+            cudaStreamSynchronize(s0);
+            for (size_t i = 0; i < nval; ++i)
+                want[i] = base[i] = rn_bf16((to_f(base[i]) + m0[i]) + m1[i]);
+        }
+        std::vector<uint16_t> r(nval);
+        cudaSetDevice(0);
+        cudaMemcpy(r.data(), b0, nval * 2, cudaMemcpyDeviceToHost);
+        ok = ok && r == want;
+        cudaSetDevice(1);
+        cudaMemcpy(r.data(), b1, nval * 2, cudaMemcpyDeviceToHost);
+        ok = ok && r == want;
+        check(ok, "fp32-wire residual-add exchange over 3 rounds, equal bits on both cards, equal to the host model");
+        cudaSetDevice(0);
+        cudaFree(d0);
+        cudaFree(b0);
+        cudaSetDevice(1);
+        cudaFree(d1);
+        cudaFree(b1);
+
+        // (2) the same exchange on a pinned open: both transports, both ranks the same load rule
+        {
+            TpMailbox pin;
+            if (!pin.open(0, 1, kSlots, kBytes, err, false)) {
+                check(false, "the fp32-wire pinned mailbox opens: " + err);
+            } else {
+                check(!pin.device_payload(), "the fp32-wire pinned mailbox is the pinned path");
+                slot = (slot + 1) % kSlots;
+                cudaSetDevice(1);
+                ok = pin.exchange_add_f32(1, slot, d1, b1, nval, s1, err);
+                cudaSetDevice(0);
+                ok = ok && pin.exchange_add_f32(0, slot, d0, b0, nval, s0, err);
+                cudaStreamSynchronize(s1);
+                cudaStreamSynchronize(s0);
+                std::vector<uint16_t> wantp(nval);
+                for (size_t i = 0; i < nval; ++i)
+                    wantp[i] = rn_bf16((to_f(base[i]) + m0[i]) + m1[i]);   // base/b0 are the 3-round values; one more round
+                std::vector<uint16_t> rp(nval);
+                cudaSetDevice(0);
+                cudaMemcpy(rp.data(), b0, nval * 2, cudaMemcpyDeviceToHost);
+                ok = ok && rp == wantp;
+                cudaSetDevice(1);
+                cudaMemcpy(rp.data(), b1, nval * 2, cudaMemcpyDeviceToHost);
+                ok = ok && rp == wantp;
+                check(ok, "fp32-wire residual-add exchange on the pinned path, equal bits on both cards");
+                pin.close();
+            }
+        }
+    }
+
+    // (3) a kind disagreement at an equal count: card 1 records the BF16 add (kind 1), card 0 calls the fp32 add
+    // (kind 3) for the same n - card 0's call must refuse before it enqueues (n_agree), and the unpaired rank-1
+    // kernel reports the hang.  Its own mailbox: the hang word is sticky.
+    {
+        TpMailbox km;
+        if (!km.open(0, 1, 2, kBytes, err)) {
+            check(false, "the fp32 kind-disagreement mailbox opens: " + err);
+        } else {
+            const size_t nval = 64 * 8;   // a multiple of both eight (BF16 add) and four (fp32 add)
+            float *f1;
+            uint16_t *g1, *g0;
+            cudaSetDevice(1);
+            cudaMalloc(&f1, nval * 4);
+            cudaMalloc(&g1, nval * 2);
+            cudaMemset(f1, 0, nval * 4);
+            cudaMemset(g1, 0, nval * 2);
+            cudaSetDevice(0);
+            cudaMalloc(&g0, nval * 2);
+            cudaMemset(g0, 0, nval * 2);
+            cudaSetDevice(1);
+            const bool ok1 = km.exchange_add_bf16(1, 0, f1, g1, nval, s1, err);   // records kind 1
+            cudaSetDevice(0);
+            const bool ok0 = km.exchange_add_f32(0, 0, nullptr, g0, nval, s0, err);   // kind 3: must refuse
+            check(ok1 && !ok0 && err.find("disagree") != std::string::npos,
+                  "an fp32 add against a BF16 add round is refused: " + err);
+            cudaStreamSynchronize(s1);   // the unpaired rank-1 kernel spins out its budget (~2 s)
+            cudaStreamSynchronize(s0);
+            check(km.hang_reported(), "the kind-disagreement round reports the hang");
+            cudaSetDevice(1);
+            cudaFree(f1);
+            cudaFree(g1);
+            cudaSetDevice(0);
+            cudaFree(g0);
+            km.close();
+        }
+    }
+
+    // (4) geometry bounds: a value count that is not a multiple of four, and a payload past the slot, are refused
+    // before any enqueue (the argument checks run ahead of n_agree, so neither touches the pair's agreement state).
+    {
+        std::string e2;
+        cudaSetDevice(0);
+        const bool bad_n = !mb.exchange_add_f32(0, 0, nullptr, nullptr, 6 * 4 + 2, s0, e2);   // 26: not a multiple of four
+        check(bad_n && e2.find("multiple of four") != std::string::npos, "an fp32 add's odd value count is refused: " + e2);
+        const size_t n_over = mb.slot_bytes() / 4 + 8;   // payload past the slot (fp32 wire: n*4 bytes)
+        const bool over = !mb.exchange_add_f32(0, 0, nullptr, nullptr, n_over, s0, e2);
+        check(over && e2.find("out of range") != std::string::npos, "an fp32 add past the slot is refused: " + e2);
+    }
+
+    // (5) sizing: the widest fp32 exchange the slot carries (n = slot_bytes/4, exactly slot_bytes of wire) fits and
+    // turns - the production full-chunk geometry on the fp32 wire.
+    {
+        const size_t nval = mb.slot_bytes() / 4;   // slot_bytes is a whole geometry unit, so this is a multiple of four
+        std::vector<float> m0(nval), m1(nval);
+        std::vector<uint16_t> base(nval);
+        for (size_t i = 0; i < nval; ++i) {
+            m0[i] = (rng() / float(rng.max())) * 4.0f - 2.0f;
+            m1[i] = (rng() / float(rng.max())) * 4.0f - 2.0f;
+            base[i] = rn_bf16((rng() / float(rng.max())) * 8.0f - 4.0f);
+        }
+        std::vector<uint16_t> want(nval);
+        for (size_t i = 0; i < nval; ++i)
+            want[i] = rn_bf16((to_f(base[i]) + m0[i]) + m1[i]);
+        float *d0, *d1;
+        uint16_t *b0, *b1;
+        cudaSetDevice(0);
+        cudaMalloc(&d0, nval * 4);
+        cudaMalloc(&b0, nval * 2);
+        cudaMemcpy(d0, m0.data(), nval * 4, cudaMemcpyHostToDevice);
+        cudaMemcpy(b0, base.data(), nval * 2, cudaMemcpyHostToDevice);
+        cudaSetDevice(1);
+        cudaMalloc(&d1, nval * 4);
+        cudaMalloc(&b1, nval * 2);
+        cudaMemcpy(d1, m1.data(), nval * 4, cudaMemcpyHostToDevice);
+        cudaMemcpy(b1, base.data(), nval * 2, cudaMemcpyHostToDevice);
+        slot = (slot + 1) % kSlots;
+        bool ok = true;
+        cudaSetDevice(1);
+        ok = ok && mb.exchange_add_f32(1, slot, d1, b1, nval, s1, err);
+        cudaSetDevice(0);
+        ok = ok && mb.exchange_add_f32(0, slot, d0, b0, nval, s0, err);
+        cudaStreamSynchronize(s1);
+        cudaStreamSynchronize(s0);
+        std::vector<uint16_t> r(nval);
+        cudaSetDevice(0);
+        cudaMemcpy(r.data(), b0, nval * 2, cudaMemcpyDeviceToHost);
+        ok = ok && r == want;
+        cudaSetDevice(1);
+        cudaMemcpy(r.data(), b1, nval * 2, cudaMemcpyDeviceToHost);
+        ok = ok && r == want;
+        check(ok, "a full-geometry fp32-wire add (slot_bytes of wire) fits and keeps equal bits on both cards");
+        cudaSetDevice(0);
+        cudaFree(d0);
+        cudaFree(b0);
+        cudaSetDevice(1);
+        cudaFree(d1);
+        cudaFree(b1);
+    }
+
     // the FP32 sum (exact): with and without the BF16 side output
     {
         const size_t nval = 1024 * 4;
