@@ -95,7 +95,7 @@ function hoverChart(el, a, yf) {
   const paint = () => {
     let g = el.querySelector(".hv");
     const svg = el.querySelector("svg"), i = el._i;
-    const strip = el._pin ? el.closest(".strip") : null;   // a pinned note covers the header's secondary stat: yield it while hovering
+    const strip = el.closest(".strip");   // while the detail is up it owns the strip's header line: the text it would cross steps aside (pinned corner note or floating label alike)
     if (strip) strip.classList.toggle("hov", i != null);
     if (i == null || !svg) { if (g) g.remove(); const nt0 = el.querySelector(".hv-note"); if (nt0) nt0.hidden = true; return; }
     const v = a[i], max = +svg.dataset.max, x = i / (a.length - 1) * 100, ago = a.length - 1 - i;
