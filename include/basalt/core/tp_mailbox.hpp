@@ -79,6 +79,15 @@ public:
     bool exchange_add_bf16(int rank, size_t slot, const float* mine, uint16_t* base, size_t n,
                            void* stream, std::string& err);
 
+    /// FP32-wire sibling of `exchange_add_bf16` (the `BASALT_TP_WIRE=fp32` arm).  Reads this card's RAW fp32
+    /// product `mine` (`n` values), publishes it unrounded, and replaces `base` (device BF16, `n` values, the
+    /// residual rows) with bf16(fp32(base) + fp32(mine) + fp32(peer's value)) - the SAME fixed combine order
+    /// (base, own, peer) and the SAME single rounding at the residual as `exchange_add_bf16`; only the bytes that
+    /// cross change.  A vector carries four fp32 values (eight for the BF16 wire), so the wire carries twice the
+    /// bytes and `n` must be a multiple of four.
+    bool exchange_add_f32(int rank, size_t slot, const float* mine, uint16_t* base, size_t n,
+                          void* stream, std::string& err);
+
     /// The split form of `exchange_add_bf16`, for a caller that has work to run between the two halves: `begin`
     /// publishes this card's BF16 rounding of `mine` and releases the lane epochs (no wait), `finish` waits the
     /// peer's epoch, reads both published payloads and combines them into `base`.  The two calls of one round must
