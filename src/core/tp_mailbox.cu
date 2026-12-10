@@ -255,8 +255,12 @@ struct AddBf16 {
 };
 
 // Publish this card's RAW fp32 partial (the FP32-wire arm of the fused add); combine widens the residual and both
-// raw partials to fp32, adds them in the fixed order (base, own, peer) and rounds the sum once back into the
-// residual, so both cards keep equal bits.  A vector carries four values (the BF16 wire carries eight).
+// raw partials to fp32, adds the two PARTIALS to each other first and then the residual, and rounds the sum once
+// back into the residual, so both cards keep equal bits.  The partial sub-sum is what makes this order-independent:
+// the two cards swap own/peer, fp32 add commutes, so base + (own + peer) is bit-identical on both - a
+// left-associative (base + own) + peer would round the cards' residuals differently wherever the fp32 intermediates
+// straddle a bf16 midpoint (the BF16 wire never hits this: its partials are pre-rounded, the fp32 sums are exact).
+// A vector carries four values (the BF16 wire carries eight).
 struct AddF32 {
     const float* mine;
     uint2* base;   // BF16 residual rows: four values (8 B) per vector index
@@ -275,11 +279,11 @@ struct AddF32 {
             const __nv_bfloat162 xlo = *reinterpret_cast<const __nv_bfloat162*>(&x.x);
             const __nv_bfloat162 xhi = *reinterpret_cast<const __nv_bfloat162*>(&x.y);
             const __nv_bfloat162 lo = __floats2bfloat162_rn(
-                __fadd_rn(__fadd_rn(__low2float(xlo), a->x), b->x),
-                __fadd_rn(__fadd_rn(__high2float(xlo), a->y), b->y));
+                __fadd_rn(__low2float(xlo), __fadd_rn(a->x, b->x)),
+                __fadd_rn(__high2float(xlo), __fadd_rn(a->y, b->y)));
             const __nv_bfloat162 hi = __floats2bfloat162_rn(
-                __fadd_rn(__fadd_rn(__low2float(xhi), a->z), b->z),
-                __fadd_rn(__fadd_rn(__high2float(xhi), a->w), b->w));
+                __fadd_rn(__low2float(xhi), __fadd_rn(a->z, b->z)),
+                __fadd_rn(__high2float(xhi), __fadd_rn(a->w, b->w)));
             uint2 s;
             s.x = *reinterpret_cast<const uint32_t*>(&lo);
             s.y = *reinterpret_cast<const uint32_t*>(&hi);
@@ -353,7 +357,8 @@ __global__ __launch_bounds__(kBlockThreads) void exchange_add_bf16_kernel(
 }
 
 // The FP32-wire fused add (BASALT_TP_WIRE=fp32): the crossing bytes are the raw fp32 partials, the combine is
-// AddF32's - the same fixed order and single rounding as the BF16 wire's AddBf16.
+// AddF32's - the single rounding at the residual the BF16 wire uses, re-associated base + (own + peer) so the
+// two cards (which swap own/peer) keep equal bits.
 __global__ __launch_bounds__(kBlockThreads) void exchange_add_f32_kernel(
     const float* mine, uint2* base, Vec* mine_payload, uint32_t* mine_flags,
     const Vec* peer_payload, const uint32_t* peer_flags, uint32_t* epochs, uint32_t* reads, uint32_t* hang, int vecs,
