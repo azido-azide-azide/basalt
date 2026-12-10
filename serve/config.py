@@ -97,6 +97,18 @@ def engine_words(key: str, value) -> list[str]:
     return [flag, *(str(item) for item in items)]
 
 
+def engine_tp(words) -> int:
+    """The `--tp` value among engine words, 0 when there is none or its value is not a number: the tensor pair's
+    boot guards read it before the engine does."""
+    for i, word in enumerate(words):
+        if word == "--tp" and i + 1 < len(words):
+            try:
+                return int(words[i + 1])
+            except ValueError:
+                return 0
+    return 0
+
+
 @dataclass
 class ModelEntry:
     """One entry of "models": its server options as command-line words, the engine words of the top-level "engine" (taken
@@ -309,6 +321,17 @@ def parse_settings(ap: argparse.ArgumentParser, cli: list[str], server_argv=(), 
     for act in ap._actions:                                # a repeatable command-line option replaces the file's
         if isinstance(act, argparse._AppendAction) and getattr(a_cli, act.dest) != act.default:
             setattr(a, act.dest, getattr(a_cli, act.dest))
+    # the tensor pair's boot guards: one slot (the pair's windows are pair-wide) and no vision encoder (the pair
+    # has not wired one). The engine refuses both outright; here the settings are normalized so a copied
+    # production entry still loads, and the start lines name what changed.
+    a.tp_notes = []
+    if engine_tp([*words, *cli_words]) >= 2:
+        if a.max_running and a.max_running > 1:
+            a.tp_notes.append(f"tp: --max-running {a.max_running} forced to 1 (the tensor pair runs one session at a time)")
+            a.max_running = 1
+        if a.vision and a.vision != "off":
+            a.tp_notes.append(f"tp: vision {a.vision} dropped (the tensor pair does not run a vision encoder yet)")
+            a.vision = "off"
     # the engine takes it as its flag (a model of one slot has none and refuses it)
     if a.max_running:
         (cli_words if a_cli.max_running else file_words).extend(["--max-running", str(a.max_running)])

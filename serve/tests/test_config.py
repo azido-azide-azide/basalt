@@ -510,6 +510,39 @@ class SlotContext(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "--parallel is not an engine flag"):
             check_engine_flags(file_words, {"--max-running", "--max-context"}, "config")
 
+    def test_tp_entry_forces_one_slot_and_drops_vision(self):
+        """The pair's boot guards: a tensor-parallel entry runs one slot and no vision encoder. The settings are
+        normalized (with a note naming each) instead of refused, so a copied production entry still loads."""
+        cfg = {"version": CONFIG_VERSION,
+               "models": [{"model": "m.basalt", "tp": 2, "max-running": 3, "vision": "cpu"}]}
+        a, _, file_words, _ = model_settings(build_parser(), ["--config", conf(cfg)])[0]
+        self.assertIn("--tp", file_words)
+        self.assertEqual(file_words[file_words.index("--tp") + 1], "2")
+        self.assertEqual(a.max_running, 1)
+        self.assertEqual(file_words[file_words.index("--max-running") + 1], "1")
+        self.assertEqual(a.vision, "off")
+        self.assertNotIn("--vision", file_words)
+        self.assertEqual(len(a.tp_notes), 2)
+        self.assertTrue(any("max-running" in n for n in a.tp_notes))
+        self.assertTrue(any("vision" in n for n in a.tp_notes))
+
+    def test_tp_from_the_command_line_normalizes_too(self):
+        a, _, _, cli_words = parse(["--tp", "2", "--max-running", "3", "--vision", "cpu"])
+        self.assertIn("--tp", cli_words)
+        self.assertEqual(a.max_running, 1)
+        self.assertIn("--max-running", cli_words)
+        self.assertEqual(cli_words[cli_words.index("--max-running") + 1], "1")
+        self.assertEqual(a.vision, "off")
+        self.assertEqual(len(a.tp_notes), 2)
+
+    def test_without_tp_nothing_is_normalized(self):
+        a, _, _, cli_words = parse(["--max-running", "3", "--vision", "cpu"])
+        self.assertEqual(a.max_running, 3)
+        self.assertEqual(a.vision, "cpu")
+        self.assertEqual(a.tp_notes, [])
+        self.assertIn("--max-running", cli_words)
+        self.assertEqual(cli_words[cli_words.index("--max-running") + 1], "3")
+
     def test_engine_line_shows_the_context_as_given(self):
         ap = build_parser()
         _, _, file_words, cli_words = parse_settings(ap, ["--max-running", "4", "--max-context", "65536"])

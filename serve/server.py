@@ -273,6 +273,8 @@ def check_model(a, file_engine: list[str], cli_engine: list[str], used_argv: lis
                         cfg["args"] += [flag, value]
     for flag in a.skipped:
         lines.append(tagged("engine", f"{flag[2:]} from the top level: this model has no such flag, skipped"))
+    for note in getattr(a, "tp_notes", ()):
+        lines.append(tagged("engine", note))
     cfg["items"] = start_items(file_engine, cli_engine,
                                grammar_entry(a.grammar, sys.argv[1:], used_argv), a.debug) if pack and not a.mock_engine else []
     cfg["items"] = with_spec(cfg["items"], cfg.get("spec"))

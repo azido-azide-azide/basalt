@@ -316,6 +316,11 @@ private:
             return false;
         }
         if (tp) {
+            if (req.sessions > 1) {   // the pair's boot guard, the flag-level one's sibling: a programmatic load
+                                      // asks for the pair's sessions by the same rule
+                err = "qwen35: --tp runs one session at a time (the pair's windows are pair-wide); leave the slots at 1";
+                return false;
+            }
             if (req.diag_split_at) {
                 err = "qwen35: --tp and --diag-split-at do not mix (a layer split and a card split are different cuts)";
                 return false;
@@ -1339,6 +1344,13 @@ public:
         }
         if (o.tp > 1 && o.tp != 2) {
             basalt::log::error("basalt qwen35", "--tp %d: 0/1 (off) or 2 cards", o.tp);
+            return 2;
+        }
+        if (o.tp == 2 && o.batch > 1) {   // the pair's boot guard: the pair's windows are pair-wide, so a batch
+                                          // window would give the two cards different work (the FN pair's rule)
+            basalt::log::error("basalt qwen35",
+                               "--tp runs one session at a time (the pair's windows are pair-wide): --max-running %d",
+                               o.batch);
             return 2;
         }
         int spec_limit = 16;
