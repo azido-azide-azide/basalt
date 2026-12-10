@@ -199,6 +199,11 @@ bool warm_prompt_split(Model& m, std::string& err);
 /// card attached here takes the new one.  Called with the parent card current (the main card, for the first stage), before
 /// any session is made.  Products are planned as the card that holds layer 0, so every stage matches that card to the bit.
 bool attach_split(Model& m, int dev, int cut, const Weights& w, std::string& err, int layer_end = 0);
+/// Tensor parallel: `peer` is a model made from the card plan of device `dev` (its half-wide weights already there),
+/// paired with `m` (rank 0): both run every layer of every window, batch and prompt chunk, and the column-parallel
+/// products' partial sums meet over a mailbox sized for a chunk's residual rows (`chunk_tokens` x n_embd).  Called
+/// with the main card current, before any session is made.
+bool attach_tp(Model& m, ModelPtr peer, int dev, int64_t chunk_tokens, std::string& err);
 /// Layers across `n_cards` (3 or more). `bounds` has `n_cards + 1` entries (0 .. n_layers), `devs[c]` is the CUDA device of
 /// card c (`devs[0]` is the main card), and `ws[c]` holds that card's layers. Card 0 is `m`, already built.
 bool attach_split_chain(Model& m, const int* devs, const int* bounds, const Weights* ws, int n_cards, std::string& err);
