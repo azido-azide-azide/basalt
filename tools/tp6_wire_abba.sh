@@ -63,8 +63,10 @@ ROOT_TASK_ID="t_080653bf"
 
 # ------------------------------------------------- config (env-overridable)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# Auto-detect the tree when this script lives in <tree>/tools/ (committed form).
-if [ -z "${BASALT_TP1210_TREE:-}" ] && [ -d "$SCRIPT_DIR/../bin" ]; then
+# Auto-detect the tree when this script lives in a BUILT tree's tools/ (committed form:
+# <tree>/tools/tp6_wire_abba.sh). The check is the bench binary, not a bare ../bin — a copy
+# staged at /root/ would otherwise match /bin and set TREE=/ (LXC/CT staging location).
+if [ -z "${BASALT_TP1210_TREE:-}" ] && [ -x "$SCRIPT_DIR/../bin/basalt-bench" ]; then
   TREE="$(cd "$SCRIPT_DIR/.." && pwd)"
 else
   TREE="${BASALT_TP1210_TREE:-/root/basalt-tp1210}"
