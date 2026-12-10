@@ -583,6 +583,12 @@ if(BUILD_TESTING)
   target_include_directories(dense_tp_plan_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(dense_tp_plan_test PRIVATE dense ${_gpu_runtime_target})
   basalt_cpu_test(NAME dense_tp_plan_test COMMAND dense_tp_plan_test)
+  # tp=4 geometry re-verification (host only): the engine's own dense::tp::check() and rank_plan() compiled
+  # straight from src/dense/tp.cpp against the 27B geometry at tp=4 - the per-card check matrix and the GDN
+  # gating projection's width gate at the tp=4 per-card value-head count.  No library, no GPU.
+  add_executable(tp4_geometry_check tests/dense/tp4_geometry_check.cpp src/dense/tp.cpp)
+  target_include_directories(tp4_geometry_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  basalt_cpu_test(NAME tp4_geometry_check COMMAND tp4_geometry_check)
 endif()
 endif()
 
