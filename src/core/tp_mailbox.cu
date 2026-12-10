@@ -769,8 +769,13 @@ bool TpMailbox::exchange_add_f32(int rank, size_t slot, const float* mine, uint1
         return false;
     }
     const size_t vecs = n / 4;
+    // The fp32-wire cap's backstop (BASALT_TP_WIRE): the per-exchange rule in dense::tp_exchange_add already
+    // routes an exchange whose fp32 payload (n * 4 bytes) overflows the slot to the BF16 wire, so this refusal
+    // is the driver-level guard behind that rule - and it names the offending size rather than just refusing.
     if (slot >= n_slots_ || vecs * kVecBytes > slot_bytes_) {
-        err = "tp mailbox: an fp32 add exchange's payload is out of range";
+        err = "tp mailbox: an fp32 add exchange's payload is out of range: " + std::to_string(n) +
+              " values need " + std::to_string(vecs * kVecBytes) + " bytes but the slot holds " +
+              std::to_string(slot_bytes_) + " bytes";
         return false;
     }
     if (last_n_.size() < n_slots_) last_n_.assign(n_slots_, 0);
@@ -844,8 +849,11 @@ bool TpMailbox::exchange_f32(int rank, size_t slot, float* partial, uint16_t* bf
         return false;
     }
     const size_t vecs = n / 4;
+    // Same cap backstop as the fp32 add: the refusal names the offending size.
     if (slot >= n_slots_ || vecs * kVecBytes > slot_bytes_) {
-        err = "tp mailbox: an F32 exchange's payload is out of range";
+        err = "tp mailbox: an F32 exchange's payload is out of range: " + std::to_string(n) +
+              " values need " + std::to_string(vecs * kVecBytes) + " bytes but the slot holds " +
+              std::to_string(slot_bytes_) + " bytes";
         return false;
     }
     if (last_n_.size() < n_slots_) last_n_.assign(n_slots_, 0);
