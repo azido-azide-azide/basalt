@@ -207,6 +207,11 @@ public:
             o.draft = false;
             o.vision = false;
             o.mmproj = {};
+            // The peer's session keeps its cells and state whole: the KV pool's on-demand backing runs through the
+            // main session's kv_back alone, so a pooled peer's elastic regions would never be backed and its state
+            // would be written into unmapped VA. The rank-1 room gate above already prices the whole non-pooled
+            // session (need1), which is what this makes the session build.
+            o.kv_pool = false;
             dense::Weights w1 = std::move(peer_w1_);
             w1.embd = embd_dev_;     // page-locked and mapped: the same address is valid on both cards
             w1.head = w0_head_;      // rank 1 never reads it; its type keeps the product plans alike
