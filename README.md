@@ -32,9 +32,10 @@ Upstream, plus the changes one deployment runs on top of it:
 
 Nothing else is changed.
 
-Synced to upstream `main` at `d2a53006` (2026-12-07) — v0.7.1 plus the post-release stream: the peer-head stream route and
-batch-graph-cache sizing, the uniform --vram-reserve-mib rule, --max-running 1 == unset. v0.7.1 itself brought the 0.7.0
-regression fixes (long-prompt tails, the 64-request burst, per-chunk dequant for older packs without dense_i8), so this roll re-pins to main. This fork's vision arena re-price retired with the elastic-KV give-back it guarded: the
+Synced to upstream `main` at `651187983` (2026-12-10) — v0.7.2 plus the post-release stream: the web console's i18n
+locales, the serve reading-race fix (#2054), the `qfn` prefix dropped from qwen4exp file and type names, and the
+batch-window chain ordering that hands VRAM back before the KV takes an expert slot. This fork's vision arena
+re-price retired with the elastic-KV give-back it guarded: the
 continuous-batching rebuild (`QfnEngine`) no longer has that path. The BF16 PLE rows this fork pioneered shipped
 upstream in 0.3.1 ([#185](https://github.com/jesdga95/basalt/pull/185)), and this rig's community runs now live
 upstream in `docs/community/benchmarks.json`, so neither is carried here any more.
