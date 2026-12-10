@@ -8,12 +8,16 @@ Upstream, plus the changes one deployment runs on top of it:
   `docs/configuration/index.md`): the thread count of the start-up arena read. Upstream hardcodes 6 at the
   call site; this fork runs 16. A flag and a config entry, so it follows `CONTRIBUTING.md` (no
   environment-variable knobs).
+- **Overlap pin** (`src/core/expert_source.cpp` + the loader's `LoadItem::on_range` hook): the
+  host-registration pin runs beside the start load reads instead of after them (LandingPinner thread, ascending
+  registered prefix, bulk-pin-identical RamPin at finish) — −8.7 s on a cold load.
+- **Prompt-path warm** (`src/models/qwen4exp/serve/serve.cpp`): the prompt path warms once at start, the
+  full-chunk pass only — boots stop pre-sweeping narrow-window gemm algos (~9 s); the first odd-width prompt
+  pays its own sweep.
 - **Console figures** (`serve/service.py`, `serve/handler.py`, `serve/util/logbuf.py`, `serve/web/`): a P85 of
   the decode and prefill rates stands beside the Best (the hero figures' tooltips and the Requests panel),
   over best's own gates, and the log level filter counts every level over the server's lifetime and reads a
   level's newest lines through `/api/logs?level=`, so boot-time lines show up although no client kept them.
-- **Monitor brand link** (`serve/web/monitor.html`, `serve/web/app.css`): the Basalt mark and wordmark in the
-  `/api-monitor` header link back to the main dashboard, beside the existing Back to Basalt button.
 - **VRAM bar without a breakdown** (`serve/web/app.js`): a GPU card whose metrics carry no component split
   still draws the labelled VRAM bar ("In use" + "Free"), so its graphs keep their column height instead of
   stretching and dropping the bar beside a peer that has one.
@@ -32,12 +36,19 @@ Upstream, plus the changes one deployment runs on top of it:
 
 Nothing else is changed.
 
-Synced to upstream `main` at `d2a53006` (2026-12-07) — v0.7.1 plus the post-release stream: the peer-head stream route and
-batch-graph-cache sizing, the uniform --vram-reserve-mib rule, --max-running 1 == unset. v0.7.1 itself brought the 0.7.0
-regression fixes (long-prompt tails, the 64-request burst, per-chunk dequant for older packs without dense_i8), so this roll re-pins to main. This fork's vision arena re-price retired with the elastic-KV give-back it guarded: the
-continuous-batching rebuild (`QfnEngine`) no longer has that path. The BF16 PLE rows this fork pioneered shipped
-upstream in 0.3.1 ([#185](https://github.com/jesdga95/basalt/pull/185)), and this rig's community runs now live
-upstream in `docs/community/benchmarks.json`, so neither is carried here any more.
+Synced to upstream `main` at `673cffd5d` (2026-12-11) — v0.7.3: a peer card holds copies of the main card's
+experts on Flash-Next and Qwen4-35B-A3B, a layer split runs two chains of batch windows, Qwen4 decodes with
+16-bit activations on every card and its NVFP4 K/V rides the tensor cores, STQ packs (experts.layout v8) reach
+12 and 16 GB cards, short prompts fold into batched decode windows, parked conversations stay page-locked while
+they stay parked, config files take line comments and `--health-loading` answers 503 while a model loads. The
+web console became a single-page shell — top bar, Share card, Chat drawer with Salty, an animated expert map,
+es/ru/zh locales — and this fork's dashboard (the bar splits, the P85, the lifetime level counts, the request-id
+chips, the split panel, the slot hover) was re-homed onto it at this sync; the monitor page went with the shell.
+`basalt-probe` is removed: what it suggested the engine now picks itself or `basalt-bench` measures. This fork's
+vision arena re-price retired with the elastic-KV give-back it guarded: the continuous-batching rebuild
+(`QfnEngine`) no longer has that path. The BF16 PLE rows this fork pioneered shipped upstream in 0.3.1
+([#185](https://github.com/jesdga95/basalt/pull/185)), and this rig's community runs now live upstream in
+`docs/community/benchmarks.json`, so neither is carried here any more.
 
 
 Basalt is a local inference engine for large language models: **Qwen3.8-Flash-Next**, **DeepSeek-V4.1-Flash**, **Qwen3.8-27B**, **Qwen4-35B-A3B**, **Qwen3.6-35B-A3B**, **Hy4-flash**, **Inkling 2 Mini**, **ERNIE-5.5-Flash**, **Gemma 4** and **GLM-5.3-Flash**. It runs
