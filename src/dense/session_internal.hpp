@@ -82,7 +82,8 @@ protected:
     model::BatchShared& batch_shared() override { return m_.batch; }
     cudaStream_t batch_stream() const override { return st_.stream; }
     // a layer split's forward runs its two cards' graphs itself (forward_batch)
-    bool batch_captured() const override { return !m_.split; }
+    // a layer split's forward runs its two cards' graphs itself (forward_batch), and so does a tensor-parallel pair's
+    bool batch_captured() const override { return !m_.split && !m_.tp; }
     bool batch_key_per_seg() const override { return false; }
     bool batch_key_sessions() const override { return false; }
     bool batch_reserve(const model::DecodeRequest& r, std::string& err) override;
@@ -148,9 +149,14 @@ public:
 
 private:
     // Every card after the one that holds layer 0: its model, its session, and the device that session lives on.
-    // False when the chain is longer than 8 cards.
+    // False when the chain is longer than 8 cards.  A tensor pair's rank 1 is its one later card (the pair has no
+    // split chain: its peer lives in the hand, not in split_model).
     template <class Fn>
     bool each_later_card(Fn fn) {
+        if (m_.tp) {
+            fn(*m_.tp->peer, *st_.peer.get(), m_.tp->peer_dev);
+            return true;
+        }
         Model* model = m_.split_model;
         SessionState* st = st_.peer.get();
         int dev = m_.split_dev;

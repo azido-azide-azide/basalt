@@ -16,8 +16,14 @@ bool init_state(Model& m, SessionState& st, std::string& err) {
         err = "cannot create a CUDA stream";
         return false;
     }
-    // the drafter's state, the logits and the picks on the card that holds layer 0
-    const bool head = m.lb == 0, mtp = head && m.o.drafter == Drafter::Mtp, block = head && m.o.drafter == Drafter::Block;
+    for (cudaEvent_t& e : st.tp_e)
+        if (cudaEventCreateWithFlags(&e, cudaEventDisableTiming) != cudaSuccess) {
+            err = "cannot create a CUDA event";
+            return false;
+        }
+    // the drafter's state, the logits and the picks on the card that holds layer 0 (the tensor pair's rank 1 keeps none)
+    const bool head = m.lb == 0 && !m.tp_rank, mtp = head && m.o.drafter == Drafter::Mtp,
+                 block = head && m.o.drafter == Drafter::Block;
     const size_t blockbytes = block ? (size_t) block_session_bytes(g, m.w.dflash) : 0;
     // with the KV pool the arena holds no cells: each cache reserves the whole context's range and maps it as it is used
     const bool pooled = m.o.kv_pool;
@@ -206,6 +212,8 @@ void free_state(SessionState& st) {
     if (st.side) cudaStreamDestroy(st.side);
     if (st.fork) cudaEventDestroy(st.fork);
     if (st.join) cudaEventDestroy(st.join);
+    for (cudaEvent_t& e : st.tp_e)
+        if (e) { cudaEventDestroy(e); e = nullptr; }
     if (st.far_host) cudaFreeHost(st.far_host);
 }
 
@@ -229,6 +237,7 @@ bool Session::init(std::string& err) {
     });
     if (!init_state(m_, st_, err)) return false;
     if (m_.split && !split_session(m_, st_, err)) return false;
+    if (m_.tp && !tp_session(m_, st_, err)) return false;
     if (cudaHostAlloc((void**) &h_picks_, kWindow * sizeof(int32_t), cudaHostAllocPortable) != cudaSuccess) {
         err = "out of page-locked memory";
         return false;

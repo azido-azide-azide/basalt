@@ -47,6 +47,8 @@ Result Session::prefill_chunk(const model::PrefillRequest& r) {
         std::string err;
         if (!forward_chunk(m_, st_, r.tokens + at, nullptr, n, p, pos3.data(), err, r.beside)) return fail(err);
         if (cudaStreamSynchronize(st_.stream) != cudaSuccess) return fail(m_.o.arch + ": " + cudaGetErrorString(cudaGetLastError()));
+        if (m_.tp && m_.tp->mb.hang_reported())   // the chunk's rounds are done: a timeout now means the cells are wrong
+            return fail(m_.o.arch + ": dense tp: an exchange diverged during the chunk; the pair's results have split");
         at += n;
         if (r.progress) r.progress(at);
         if (at < r.n_tokens && r.stop && r.stop()) break;
@@ -110,8 +112,11 @@ Result Session::prefill_embeddings(const float* rows, int n_rows, int64_t pos, m
 size_t Session::running_bytes() const {
     size_t ng = (size_t) m_.n_gdn;
     for (const Model* c = m_.split_model; c != nullptr; c = c->split_model) ng += (size_t) c->n_gdn;
-    return kHeadBytes + ng * st_.gdn_floats * 4 + (drafter_ ? (size_t) g_.n_embd * 4 : 0) +
-           (block_ ? st_.dk.size() * 2 * block_ring_bytes() : 0);
+    uint64_t bytes = kHeadBytes + ng * st_.gdn_floats * 4 + (drafter_ ? (size_t) g_.n_embd * 4 : 0) +
+                     (block_ ? st_.dk.size() * 2 * block_ring_bytes() : 0);
+    // the tensor pair's rank 1 keeps its own card-geometry state (its layers' floats differ from the main card's)
+    if (m_.tp && st_.peer) bytes += (uint64_t) m_.tp->peer->n_gdn * st_.peer->gdn_floats * 4;
+    return bytes;
 }
 
 }  // namespace basalt::dense

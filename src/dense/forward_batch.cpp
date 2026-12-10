@@ -96,7 +96,7 @@ void batch_body(Model& m, const BatchSeg* segs, int S) {
             else batch_attn(m, L, m.attn_index[(size_t) il], rows, total_tiles, ntl, s);
             win_ffn(m, L, rows, s);
         }, s);
-        if (m.lb > 0) return;   // the second card of a split has no head
+        if (m.lb > 0 || m.tp_rank) return;   // the second card of a split has no head; the pair's rank 1 keeps the sampling
         bool need_xn = !on_wg(w.head.type);
         for (int k = 0; k < S && !need_xn; ++k) need_xn = segs[k].st->hid != nullptr;
         prod(m, w.head, wnorm(m, b.x, w.out_norm, need_xn ? b.xn : nullptr, w.head.type, H, rows, g.eps, s), b.hl, rows, s);
@@ -166,6 +166,25 @@ bool launch_batch(Model& m, const BatchSeg* segs, int S, const int32_t* tokens, 
     return cuda_ok("dense batch window", err);
 }
 
+// A pair's batch graph for this composition: staged, and captured if it is new - but not launched. The pair's
+// exchanges spin for their peer, so both cards' graphs exist before either one runs (see window_graph). Null with
+// `err`: the stage's copy or the capture failed.
+core::CapturedGraph* pair_batch_graph(Model& m, const BatchSeg* segs, int S, const int32_t* tokens,
+                                      const int32_t* pos3, std::string& err) {
+    const cudaStream_t s = segs[0].st->stream;
+    stage_batch(m, segs, S, tokens, pos3);
+    model::GraphLru<core::CapturedGraph>::Key key = batch_graph_key(m, segs, S);
+    int rows = 0;
+    for (int k = 0; k < S; ++k) rows += segs[k].T;
+    key.push_back((uint64_t) rows);
+    if (core::CapturedGraph* g = m.batch.graphs.find(key)) return g;
+    core::CapturedGraph fresh;
+    if (!fresh.begin(s, err)) return nullptr;
+    batch_body(m, segs, S);
+    if (!fresh.end(s, err)) return nullptr;
+    return &m.batch.graphs.insert(std::move(key), std::move(fresh));
+}
+
 }  // namespace
 
 bool forward_batch(Model& m, const BatchSeg* segs, int S, const int32_t* tokens, const int32_t* pos3, std::string& err) {
@@ -173,6 +192,45 @@ bool forward_batch(Model& m, const BatchSeg* segs, int S, const int32_t* tokens,
         err = "dense batch window of " + std::to_string(S) + " segments exceeds kWindowSegsMax (" +
               std::to_string(kernels::kWindowSegsMax) + ")";
         return false;
+    }
+    if (m.tp) {   // the pair: one batch body per card, the same compositions, the products summed over the mailbox
+        if (m.tp->mb.hang_reported()) {
+            err = "dense tp: an earlier exchange diverged; the pair's results have split";
+            return false;
+        }
+        std::vector<BatchSeg> ps((size_t) S);
+        cudaStream_t s0 = segs[0].st->stream;
+        for (int k = 0; k < S; ++k) ps[(size_t) k] = {segs[k].st->peer.get(), segs[k].T, segs[k].pos, segs[k].tree};
+        m.tp->epi[0] = m.tp->epi[1] = 0;
+        core::CapturedGraph* pg = nullptr;
+        {
+            const core::OnDevice on(m.tp->peer_dev);
+            pg = pair_batch_graph(*m.tp->peer, ps.data(), S, tokens, pos3, err);
+        }
+        if (!pg) return false;
+        core::CapturedGraph* g = pair_batch_graph(m, segs, S, tokens, pos3, err);
+        if (!g) return false;
+        if (m.tp->epi[0] != m.tp->epi[1]) {
+            err = "dense tp: batch S=" + std::to_string(S) + ": cards queued " + std::to_string((int) m.tp->epi[1]) +
+                  " and " + std::to_string((int) m.tp->epi[0]) + " exchanges (not lockstep)";
+            m.tp->mb.poison();
+            return false;
+        }
+        if (m.tp->epi[0] & 1) {   // the two slots alternate across the batch's reset: an odd count reuses a slot back to back
+            err = "dense tp: batch S=" + std::to_string(S) + ": a body must queue an even number of exchanges";
+            m.tp->mb.poison();
+            return false;
+        }
+        if (m.tp->mb.hang_reported()) {   // an exchange failed while the graphs were captured: launching would wedge the pair
+            err = "dense tp: an exchange diverged while the batch's graphs were captured";
+            return false;
+        }
+        {
+            const core::OnDevice on(m.tp->peer_dev);
+            if (!pg->launch(ps[0].st->stream, err)) return cuda_ok("dense tp peer batch graph", err) && false;
+        }
+        if (!g->launch(s0, err)) return cuda_ok("dense tp batch graph", err) && false;
+        return true;
     }
     if (m.split) {   // the later cards' sessions, their graphs first: each waits for the residual from the card before it
         lower_flags(*m.hand);

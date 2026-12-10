@@ -74,6 +74,8 @@ Result Session::decode_window(const model::DecodeRequest& r) {
                                   cudaMemcpyDeviceToHost, st_.stream);
     cudaMemcpyAsync(h_picks_, st_.picks, (size_t) T * sizeof(int32_t), cudaMemcpyDeviceToHost, st_.stream);
     if (core::window_sync::host_sync(st_.stream) != cudaSuccess) return fail(m_.o.arch + ": " + cudaGetErrorString(cudaGetLastError()));
+    if (m_.tp && m_.tp->mb.hang_reported())   // the round's work is done: a timeout now means the picks are wrong
+        return fail(m_.o.arch + ": dense tp: an exchange diverged during the window; the pair's results have split");
     if (use_tree) {
         int path[kWindow];
         int32_t out_tok[kWindow];
@@ -238,7 +240,7 @@ bool Session::batch_stage(const model::BatchView& v, model::GraphLru<core::Captu
         if (se.drafter_)
             cudaMemcpyAsync(se.st_.win_tok, v.reqs[i].tokens, (size_t) v.reqs[i].n_tokens * sizeof(int32_t), cudaMemcpyHostToDevice, v.stream);
     }
-    if (m_.split) return true;   // forward_batch stages both cards
+    if (m_.split || m_.tp) return true;   // forward_batch stages the pair's or the split's two cards
     std::vector<BatchSeg> segs;
     std::vector<int32_t> pos3;
     batch_pack(v, segs, pos3);
@@ -251,7 +253,7 @@ bool Session::batch_forward(const model::BatchView& v, std::string& err) {
     std::vector<BatchSeg> segs;
     std::vector<int32_t> pos3;
     batch_pack(v, segs, pos3);
-    if (m_.split) return forward_batch(m_, segs.data(), v.n, v.w.tokens.data(), pos3.data(), err);
+    if (m_.split || m_.tp) return forward_batch(m_, segs.data(), v.n, v.w.tokens.data(), pos3.data(), err);
     batch_body(m_, segs.data(), v.n);
     return true;
 }

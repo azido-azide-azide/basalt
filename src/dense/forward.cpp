@@ -52,7 +52,7 @@ void window_body(Model& m, SessionState& st, int T, int64_t pos, const kernels::
         }
         win_ffn(m, L, T, s);
     }, s);
-    if (m.lb > 0) return;   // the second card of a split has no head
+    if (m.lb > 0 || m.tp_rank) return;   // the second card of a split has no head; the pair's rank 1 keeps the sampling
     const bool need_xn = st.hid != nullptr || !on_wg(w.head.type);
     prod(m, w.head, wnorm(m, b.x, w.out_norm, need_xn ? b.xn : nullptr, w.head.type, H, T, g.eps, s), st.logits, T, s);
     if (st.hid) cudaMemcpyAsync(st.hid, b.xn, (size_t) T * H * sizeof(float), cudaMemcpyDeviceToDevice, s);   // the drafter's
@@ -64,8 +64,10 @@ namespace {
 
 // One card's window: its inputs uploaded, then its graph for T rows (the first window of T rows runs as launched, then is
 // captured for the next ones).  `tokens` null: the card takes its rows from the other (a split's second card).
+// `launch` false: stage and capture only, do not run the graph (a tensor pair's driver captures both cards' graphs
+// before launching either - an exchange spins for its peer).
 bool launch_window(Model& m, SessionState& st, const int32_t* tokens, int T, int64_t pos, const int32_t* pos3,
-                   std::string& err, const kernels::DraftTree* tree = nullptr) {
+                   std::string& err, const kernels::DraftTree* tree = nullptr, bool launch = true) {
     WindowScratch& b = m.ws;
     const cudaStream_t s = st.stream;
     auto cuda_fail = [&](const char* what, cudaError_t e) {
@@ -85,13 +87,16 @@ bool launch_window(Model& m, SessionState& st, const int32_t* tokens, int T, int
     st.rec_row = 0;   // a lone window's GDN rows from the window scratch's first row
     cudaGraphExec_t& wg = (tree ? st.tree_wg : st.wg)[st.gdn != st.gdn_first ? 1 : 0][T];
     if (wg) {
-        if (const cudaError_t e = core::window_sync::timed_graph_launch(wg, s); e != cudaSuccess) return cuda_fail("dense window graph", e);
+        if (launch) {
+            if (const cudaError_t e = core::window_sync::timed_graph_launch(wg, s); e != cudaSuccess)
+                return cuda_fail("dense window graph", e);
+        }
         return cuda_ok("dense window", err);
     }
     // The first window of T rows runs as launched, then is captured for the next ones.  A layer split's window waits on the
     // other card's inside its graph: it is captured first and only its graph runs, so no kernel loads lazily (which waits for
     // the card to idle) while a wait holds the card.
-    const bool split = m.hand != nullptr;
+    const bool split = m.hand != nullptr || m.tp != nullptr;   // a TP pair too: its first step must only be captured (its exchanges spin on the peer)
     if (!split) {
         window_body(m, st, T, pos, tree);
         if (!cuda_ok("dense window", err)) return false;
@@ -108,16 +113,74 @@ bool launch_window(Model& m, SessionState& st, const int32_t* tokens, int T, int
         return cuda_fail("dense window capture", ei);
     }
     cudaGraphDestroy(graph);
-    if (split) {
-        if (const cudaError_t e = core::window_sync::timed_graph_launch(wg, s); e != cudaSuccess) return cuda_fail("dense window graph", e);
+    if (split && launch) {
+        if (const cudaError_t e = core::window_sync::timed_graph_launch(wg, s); e != cudaSuccess)
+            return cuda_fail("dense window graph", e);
     }
     return cuda_ok("dense window", err);
 }
 
+// A pair's cached window graph for this row count (null when launch_window has not captured one yet). The TP
+// driver captures both cards' graphs before launching either: an exchange spins for its peer, and capturing the
+// second card's graph while the first one's already runs would hold that spin for the whole capture.
+cudaGraphExec_t* window_graph(Model& m, SessionState& st, int T, const kernels::DraftTree* tree = nullptr) {
+    cudaGraphExec_t& wg = (tree ? st.tree_wg : st.wg)[st.gdn != st.gdn_first ? 1 : 0][T];
+    return wg ? &wg : nullptr;
+}
+
 }  // namespace
 
+// The pair's drivers queue each card's step on its own stream and never join them with an event: the mailbox's
+// per-round waits are the pair's only true dependencies (a card's exchange kernel cannot pass its peer's round), and
+// an event would have to live on one card's context while recorded on the other's - which CUDA refuses.
 bool forward_window(Model& m, SessionState& st, const int32_t* tokens, int T, int64_t pos, const int32_t* pos3,
                     std::string& err, const kernels::DraftTree* tree) {
+    if (m.tp) {   // the pair runs the same window half-wide on each card; the products' sums meet over the mailbox.
+                  // Rank 1 first (its graph's exchanges wait for rank 0's flags, so it may queue behind them freely).
+        if (m.tp->mb.hang_reported()) {
+            err = "dense tp: an earlier exchange diverged; the pair's results have split";
+            return false;
+        }
+        m.tp->epi[0] = m.tp->epi[1] = 0;
+        {
+            const core::OnDevice on(m.tp->peer_dev);
+            if (!launch_window(*m.tp->peer, *st.peer, tokens, T, pos, pos3, err, tree, false)) return false;
+        }
+        if (!launch_window(m, st, tokens, T, pos, pos3, err, tree, false)) return false;
+        if (m.tp->epi[0] != m.tp->epi[1]) {
+            err = "dense tp: window T=" + std::to_string(T) + " pos=" + std::to_string((long long) pos) + ": cards queued " +
+                  std::to_string((int) m.tp->epi[1]) + " and " + std::to_string((int) m.tp->epi[0]) + " exchanges (not lockstep)";
+            m.tp->mb.poison();
+            return false;
+        }
+        if (m.tp->epi[0] & 1) {   // the two slots alternate across the window's reset: an odd count reuses a slot back to back
+            err = "dense tp: window T=" + std::to_string(T) + ": a body must queue an even number of exchanges";
+            m.tp->mb.poison();
+            return false;
+        }
+        if (m.tp->mb.hang_reported()) {   // an exchange failed while the graphs were captured: launching would wedge the pair
+            err = "dense tp: an exchange diverged while the window's graphs were captured";
+            return false;
+        }
+        {
+            // both cards' graphs exist and both hosts finished queueing: queue back to back
+            const core::OnDevice on(m.tp->peer_dev);
+            const cudaError_t e = core::window_sync::timed_graph_launch(*window_graph(*m.tp->peer, *st.peer, T, tree),
+                                                                        st.peer->stream);
+            if (e != cudaSuccess) {
+                err = std::string("dense tp peer window graph") + ": " + cudaGetErrorString(e);
+                (void) cudaGetLastError();
+                return false;
+            }
+        }
+        const cudaError_t e = core::window_sync::timed_graph_launch(*window_graph(m, st, T, tree), st.stream);
+        if (e != cudaSuccess) {
+            err = std::string("dense tp window graph") + ": " + cudaGetErrorString(e);
+            (void) cudaGetLastError();
+            return false;
+        }
+        return true;
+    }
     if (m.split) {   // the later cards' graphs first: each waits for the residual from the card before it
         lower_flags(*m.hand);
         if (m.split_model->hand != nullptr && m.split_model->hand != m.hand) lower_flags(*m.split_model->hand);
