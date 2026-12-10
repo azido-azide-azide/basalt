@@ -58,6 +58,13 @@ public:
             basalt::log::error("basalt qwen35", "--tp %d: 0/1 (off) or 2 cards", o.tp);
             return 2;
         }
+        if (o.tp == 2 && o.batch > 1) {   // the pair's boot guard: the pair's windows are pair-wide, so a batch
+                                          // window would give the two cards different work (the FN pair's rule)
+            basalt::log::error("basalt qwen35",
+                               "--tp runs one session at a time (the pair's windows are pair-wide): --max-running %d",
+                               o.batch);
+            return 2;
+        }
         int spec_limit = 16;
         if (o.spec_given && o.spec > 16 && !moe_) {
             core::ModelFile file;

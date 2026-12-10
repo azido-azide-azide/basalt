@@ -24,6 +24,11 @@ bool on_card_tp(const std::string& name, const dense::Options& o, int rank) {
 // the pair's refusals and the two card plans: what --tp does not run, and the geometry each card loads under.
 bool Loaded::tp_gates(const model::LoadRequest& req, const dense::Geometry& g, const dense::Options& o, bool want_mtp,
                       std::string& err) {
+    if (req.sessions > 1) {   // the pair's boot guard, the flag-level one's sibling: a programmatic load
+                              // asks for the pair's sessions by the same rule
+        err = "qwen35: --tp runs one session at a time (the pair's windows are pair-wide); leave the slots at 1";
+        return false;
+    }
     if (req.diag_split_at) {
         err = "qwen35: --tp and --diag-split-at do not mix (a layer split and a card split are different cuts)";
         return false;
