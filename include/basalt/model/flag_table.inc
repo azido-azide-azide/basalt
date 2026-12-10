@@ -1,5 +1,5 @@
 // Written by tools/flags/gen.py from data/flags.toml: edit the table and run it again.
-// table sha256 03edba19576a3b295106e9364238c3f425323ac9b7b45b02aa832bcc869c632a
+// table sha256 142e8b8efbb6b6adc3deaf579e8ca12f382485ef185d78aebde89f1f49a78c75
 // models sha256 27409313a9addd8fc6878fe9d43672ffdec8bb84d9696dfe6da0c7adc59bfab1
 //
 // BASALT_FLAG(id, name, kind, common, eq, models, min_models, min, choices, error, area)
@@ -144,6 +144,7 @@ BASALT_FLAG(tokens, "--tokens", Custom, true, false, 0x0, 0x0, 0, "", "", "basal
 BASALT_FLAG(tokens_file, "--tokens-file", Custom, true, false, 0x0, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(top_k, "--top-k", Int, true, false, 0x0, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(top_p, "--top-p", Custom, true, false, 0x0, 0x0, 0, "", "", "basalt")
+BASALT_FLAG(tp, "--tp", Int, true, false, 0x0, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(trace_dir, "--trace-dir", String, true, false, 0x0, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(trace_gap_ms, "--trace-gap-ms", Custom, true, true, 0x0, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(trace_ring, "--trace-ring", Custom, true, true, 0x0, 0x0, 0, "", "", "basalt")

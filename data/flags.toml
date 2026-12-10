@@ -87,6 +87,9 @@ gpu-share.flag = {value = "A,B,..", type = "string"}
 gpu-share.help = "the cards' relative shares, one positive number per card in the order of --gpu\n(like 3,1); not with one card"
 gpu-plan.help = "print the GPU choice as one JSON line and exit (no model needed)"
 gpu-plan.doc = {binary = "engine", default = "", text = "Print the `--gpu`, `--gpu-mode` and `--gpu-share` choice as JSON, with what the start would place on each card and in RAM ([the memory section](gpus.md#what-fits-the-plans-memory-section)), and exit."}
+tp.flag = {value = "N", type = "int", default = 0}
+tp.help = "tensor-parallel across N cards (2) named by --gpu: every card holds every\nlayer, sliced by heads (a layer cut is --gpu-mode split); --gpu-mode tensor is the\nsame setting spelled out"
+tp.doc = {binary = "engine", type = "integer", default = "0 (off)", text = "Tensor-parallel the dense model over the cards: each card holds every layer's weights sliced by heads, and the pair exchanges each product's partials per layer. `--tp 2` and `--gpu-mode tensor --gpu 0,1` are one setting spelled two ways; each model says whether it runs the pair ([GPUs](gpus.md#modes))."}
 plan-reclaim-mib.flag = {value = "CARD:MIB,..", type = "custom"}
 plan-reclaim-mib.help = "--gpu-plan: count this much more of each card as free, by --gpu number (like\n0:21504,1:3100): the memory of a running server the planned start replaces"
 plan-reclaim-mib.doc = {binary = "engine", default = "none", text = "With `--gpu-plan`: memory per card, in MiB and by `--gpu` number, to count as free on top of what the driver reports, for a start that replaces processes running now (a server it restarts). [GPUs](gpus.md#a-start-that-replaces-a-running-server)"}
