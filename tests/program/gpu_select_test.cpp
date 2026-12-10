@@ -135,9 +135,9 @@ int main() {
                   "\"lossy\":\"--route-tail-skip\",\"spec\":8,\"max_context\":8192,\"devices\":\"\",\"cards\":[],\"mode\":\"\",\"shares\":[],"
                   "\"notes\":[],\"warning\":\"\",\"error\":\"\",\"visible_count\":0}");
         // every error text of the setting rules
-        CHECK_STR(pick("0,1", v).error, "gpu 0,1 names 2 cards: set gpu-mode to peer, split or tensor; see docs/configuration/gpus.md");
-        CHECK_STR(pick("1,0", v).error, "gpu 1,0 names 2 cards: set gpu-mode to peer, split or tensor; see docs/configuration/gpus.md");
-        CHECK_STR(pick("all", v).error, "gpu all names 2 cards: set gpu-mode to peer, split or tensor; see docs/configuration/gpus.md");
+        CHECK_STR(pick("0,1", v).error, "gpu 0,1 names 2 cards: set gpu-mode to peer, split or tensor, or --tp N for a tensor-parallel pair; see docs/configuration/gpus.md");
+        CHECK_STR(pick("1,0", v).error, "gpu 1,0 names 2 cards: set gpu-mode to peer, split or tensor, or --tp N for a tensor-parallel pair; see docs/configuration/gpus.md");
+        CHECK_STR(pick("all", v).error, "gpu all names 2 cards: set gpu-mode to peer, split or tensor, or --tp N for a tensor-parallel pair; see docs/configuration/gpus.md");
         CHECK_STR(pick("0,1", v, "auto").error, "gpu-mode \"auto\": expected peer, split or tensor; see docs/configuration/gpus.md");
         CHECK_STR(pick("0", v, "peer").error, "gpu-mode peer: gpu names one card (gpu \"0\"); a mode needs two or more");
         CHECK_STR(pick("", v, "split").error, "gpu-mode split: gpu names one card (gpu \"0\"); a mode needs two or more");
@@ -260,7 +260,7 @@ int main() {
         CHECK_STR(cards(pick("", none, "", "", false)), "0");
         CHECK(pick("", none, "", "", false).warning.empty());
         CHECK_STR(cards(pick("3,1", none, "peer", "", false)), "3,1");
-        CHECK_STR(pick("3,1", none, "", "", false).error, "gpu 3,1 names 2 cards: set gpu-mode to peer, split or tensor; see docs/configuration/gpus.md");
+        CHECK_STR(pick("3,1", none, "", "", false).error, "gpu 3,1 names 2 cards: set gpu-mode to peer, split or tensor, or --tp N for a tensor-parallel pair; see docs/configuration/gpus.md");
         CHECK(!pick("all", none, "", "", false).error.empty());
         CHECK_STR(pick("", none, "", "", true).error, "gpu: no GPU is visible");
     }

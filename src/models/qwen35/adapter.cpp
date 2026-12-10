@@ -882,7 +882,7 @@ public:
     }
     // with a second card (a peer's prompt split or a layer split) a prompt reads alone (dense prefill_window_rows)
     bool reads_beside(const program::CommonOptions& o) const override { return o.gpu_mode.find_first_not_of(" \t") == std::string::npos; }
-    program::GpuModes gpu_modes() const override { return {2, 8, 0}; }   // peer: one prompt stage; split: up to 8 cards
+    program::GpuModes gpu_modes() const override { return {2, 8, 2}; }   // peer: one prompt stage; split: up to 8 cards; tensor: the --tp 2 pair
 
     bool parse_flag(const std::string& a, model::FlagArgs& args, program::CommonOptions& o, int& code) const override {
         (void) code;
@@ -916,6 +916,10 @@ public:
         if (o.kv_resident < 0) {
             basalt::log::error("basalt qwen35", "--kv-resident %lld: cells per attention layer kept in VRAM, or 0 (all)",
                                (long long) o.kv_resident);
+            return 2;
+        }
+        if (o.tp > 1 && o.tp != 2) {
+            basalt::log::error("basalt qwen35", "--tp %d: 0/1 (off) or 2 cards", o.tp);
             return 2;
         }
         int spec_limit = 16;

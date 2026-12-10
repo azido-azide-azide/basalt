@@ -249,7 +249,7 @@ GpuChoice choose_gpus(const GpuSpec& spec, GpuMode mode, const std::string& shar
         return c;
     }
     if (mode == GpuMode::One)
-        return refuse("gpu " + shown + " names " + std::to_string(count) + " cards: set gpu-mode to peer, split or tensor; see docs/configuration/gpus.md");
+        return refuse("gpu " + shown + " names " + std::to_string(count) + " cards: set gpu-mode to peer, split or tensor, or --tp N for a tensor-parallel pair; see docs/configuration/gpus.md");
     c.mode = mode;
     if (!trim(share_text).empty()) {
         std::vector<double> shares;

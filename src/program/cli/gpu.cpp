@@ -30,10 +30,46 @@ std::optional<int> select_gpus(CommonOptions& o, std::vector<GpuCard>& chosen_ca
         }
         return 2;
     }
+    // --tp N and --gpu-mode tensor are two spellings of one setting: either enables tensor-parallel, and both
+    // together must agree on it.  (--tp used to demand --gpu-mode tensor on top of itself; one now suffices.)
+    if (o.tp > 1) {
+        const bool named_ok = spec.kind == bp::GpuSpec::Kind::All ||
+                              (spec.kind != bp::GpuSpec::Kind::Unset && spec.list.size() >= (size_t) o.tp);
+        if (!named_ok) {
+            gerr = "--tp " + std::to_string(o.tp) + ": --gpu must name " + std::to_string(o.tp) +
+                   " cards (like --gpu 0,1); --gpu-mode tensor is the same setting spelled out";
+            if (o.gpu_plan) {
+                bp::GpuChoice bad;
+                bad.error = gerr;
+                std::printf("%s\n", bp::gpu_plan_json({}, bad).c_str());
+            } else {
+                basalt::log::error("basalt", "%s", gerr.c_str());
+            }
+            return 2;
+        }
+        if (mode != bp::GpuMode::Tensor && mode != bp::GpuMode::One) {
+            gerr = "--tp " + std::to_string(o.tp) + " is tensor-parallel: --gpu-mode must be tensor (or unset), not \"" +
+                   o.gpu_mode + "\"";
+            if (o.gpu_plan) {
+                bp::GpuChoice bad;
+                bad.error = gerr;
+                std::printf("%s\n", bp::gpu_plan_json({}, bad).c_str());
+            } else {
+                basalt::log::error("basalt", "%s", gerr.c_str());
+            }
+            return 2;
+        }
+        if (mode == bp::GpuMode::One) {
+            mode = bp::GpuMode::Tensor;
+            o.gpu_mode = "tensor";
+        }
+    }
     bool known = false;
     const std::vector<bp::GpuCard> visible = bp::visible_gpus(known);
     bp::GpuChoice choice = bp::choose_gpus(spec, mode, o.gpu_share, visible, known);
     if (choice.error.empty() && adapter != nullptr) choice.error = bp::check_gpu_modes(choice, o.model_name, adapter->gpu_modes(), visible);
+    // the other spelling: --gpu-mode tensor without --tp names the card count TP runs over
+    if (choice.error.empty() && mode == bp::GpuMode::Tensor && o.tp == 0) o.tp = (int) choice.cards.size();
     if (o.gpu_plan) {
         std::string lossy;
         for (const auto& f : o.lossy) lossy += (lossy.empty() ? "" : ",") + f.flag;
