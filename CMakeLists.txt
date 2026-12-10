@@ -848,6 +848,14 @@ if(BUILD_TESTING)
       set_property(TEST pdl_order APPEND PROPERTY LABELS cpu)
     endif()
   endif()
+  # the two-card warp-epoch exchange: rank-1-first replay, disagreement and lost-peer cases (GPU)
+  add_executable(tp_mailbox_test tests/core/tp_mailbox_test.cpp)
+  target_link_libraries(tp_mailbox_test PRIVATE core)
+  basalt_gpu_test(NAME tp_mailbox_test COMMAND tp_mailbox_test)
+  set_tests_properties(tp_mailbox_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
+  # the pair-driver law's standalone probes (cross-context events, the peer copy-engine rate): built, never run by ctest
+  add_executable(tp_crossctx_probe tools/tp_crossctx_probe.cu)
+  target_link_libraries(tp_crossctx_probe PRIVATE ${_gpu_runtime_target})
   # the logit_bias protocol key: what parses and what is refused (host only)
   add_executable(logit_bias_test tests/core/logit_bias_test.cpp)
   target_include_directories(logit_bias_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -876,7 +884,7 @@ endif()
 
 # ---- core (GPU runtime) ---------------------------------------------
 add_library(core STATIC src/core/device.cu src/core/pinned.cu src/core/region_copy.cu src/core/ram_load.cpp src/core/ram_table.cpp src/core/vmm.cpp src/core/elastic_array.cpp src/core/pooled_kv.cpp src/core/file_reads.cpp src/core/graph.cpp src/core/weights.cpp src/core/loader.cpp
-                             src/core/host_plan.cpp src/core/checkpoint_transfer.cpp src/core/host_range_lock.cpp src/core/staged_copy.cpp src/core/prompt_stage.cpp src/core/card_link.cpp)
+                             src/core/host_plan.cpp src/core/checkpoint_transfer.cpp src/core/host_range_lock.cpp src/core/staged_copy.cpp src/core/prompt_stage.cpp src/core/card_link.cpp src/core/tp_mailbox.cu)
 target_include_directories(core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 # The selected runtime is PUBLIC because graph.cpp is a HOST translation unit that calls cudaGraphLaunch and
 # cudaEventQuery: the .cu sources get cudart through the CUDA language rules, a .cpp does not, and the
