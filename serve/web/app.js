@@ -90,19 +90,28 @@ return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"
 }
 // hover on a hero chart: a guide line, a dot and "412 tok/s · 23 s ago" at the sample under the pointer (mouse or touch). The
 // chart is redrawn on every poll, so the pointer's position is kept on the container and the overlay is put back after each draw.
-function hoverChart(el, a) {
-  el._a = a;
+function hoverChart(el, a, yf) {
+  el._a = a; el._yf = yf || null; el._pin = !!el.dataset.pin;   // pinned: the detail sits top-right over the max tick instead of riding the pointer
   const paint = () => {
     let g = el.querySelector(".hv");
     const svg = el.querySelector("svg"), i = el._i;
-    if (i == null || !svg) { if (g) g.remove(); return; }
+    const strip = el._pin ? el.closest(".strip") : null;   // a pinned note covers the header's secondary stat: yield it while hovering
+    if (strip) strip.classList.toggle("hov", i != null);
+    if (i == null || !svg) { if (g) g.remove(); const nt0 = el.querySelector(".hv-note"); if (nt0) nt0.hidden = true; return; }
     const v = a[i], max = +svg.dataset.max, x = i / (a.length - 1) * 100, ago = a.length - 1 - i;
     if (!g) { g = document.createElement("div"); g.className = "hv"; g.innerHTML = `<i></i><b></b><span></span>`; el.append(g); }
-    g.style.left = `calc((100% - 34px) * ${x / 100})`;
+    const sr = svg.getBoundingClientRect(), er = el.getBoundingClientRect();   // offsetLeft is an HTMLElement property - an svg has none
+    g.style.left = `${sr.left - er.left + sr.width * x / 100}px`;
     g.classList.toggle("flip", x > 60);
     g.classList.toggle("off", v == null);
-    g.children[1].style.top = v == null ? "" : `${100 - 3 - Math.min(v, max) / max * 90}%`;
-    text(g.children[2], v == null ? `idle · ${ago} s ago` : `${fmt(v)} tok/s · ${ago ? `${ago} s ago` : "now"}`);
+    g.children[1].style.top = v == null ? "" : `${el._yf ? el._yf(v) : 100 - 3 - Math.min(v, max) / max * 90}%`;
+    const label = v == null ? `idle · ${ago} s ago` : `${fmt(v)} tok/s · ${ago ? `${ago} s ago` : "now"}`;
+    if (el._pin) {
+      text(g.children[2], "");   // the strip's note is anchored to the corner, not to the guide
+      let nt = el.querySelector(".hv-note");
+      if (!nt) { nt = document.createElement("span"); nt.className = "hv-note"; el.append(nt); }
+      nt.textContent = label; nt.hidden = false;
+    } else text(g.children[2], label);
   };
   el._paint = paint;
   if (!el._hover) {
@@ -442,8 +451,8 @@ $("#tabs").addEventListener("click", e => { const b = e.target.closest("button[d
   };
   const clamp = h => Math.round(Math.max(300, Math.min(h, Math.max(320, innerHeight - chromeH() - floor()))));
   const read = () => { const v = getComputedStyle(ROOT).getPropertyValue("--panel-h"); return parseInt(v) || 360; };
-  const put = h => ROOT.style.setProperty("--panel-h", clamp(h) + "px");
-  const clear = () => { ROOT.style.removeProperty("--panel-h"); try { localStorage.removeItem(KEY); } catch (e) {} };
+  const put = h => { ROOT.style.setProperty("--panel-h", clamp(h) + "px"); fitStrips(); };   // the strips re-choose their axis numbers as the row height moves
+  const clear = () => { ROOT.style.removeProperty("--panel-h"); fitStrips(); try { localStorage.removeItem(KEY); } catch (e) {} };
   const keep = h => { try { localStorage.setItem(KEY, String(clamp(h))); } catch (e) {} };   // the clamped value: a stored oversized height would overflow the page on the next load
   const el = $("#split"); if (!el) return;
   try { const s = parseInt(localStorage.getItem(KEY)); if (s) put(s); } catch (e) {}
@@ -598,14 +607,15 @@ function cellBlock(parts) {
   return `<svg class="cb" viewBox="0 0 ${(C * sx + sx / 2).toFixed(1)} ${((R - 1) * sy + h).toFixed(1)}" preserveAspectRatio="xMinYMax meet" aria-hidden="true">${g}</svg>`;
 }
 // the one chart that spans a card: the slot's decode rate over 60 s; tokens accepted per window as faint ticks under it (PENDING)
-function slotStrip(s, series, max) {
+function slotStrip(s, series, max, pin = true) {
   const A = tail(s.accept_hist || []).map(v => v > 0 ? v : null), amax = Math.max(1, ...A.filter(num));
   const y = v => 100 - 6 - Math.min(v, max) / max * 90;
   const ticks = A.map((v, i) => v == null ? "" : `<line x1="${(i / (A.length - 1) * 100).toFixed(2)}" x2="${(i / (A.length - 1) * 100).toFixed(2)}" y1="100" y2="${(100 - v / amax * 22).toFixed(1)}" stroke="var(--basalt-500)" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join("");
   const run = s.is_processing, pre = s.state === "prefill";   // only the strip whose metric is CURRENT goes accent; the other waits in grey (Leon 12-05)
   const line = lines(series, y).map(p => poly(p, `stroke="${run && !pre ? "var(--accent)" : run ? "var(--fg-2)" : "var(--fg-3)"}" stroke-width="1.4"`)).join("");
-  return `<div class="strip"><div class="sh"><span>Decode · last 60 s · ${tick(max)} max</span></div>`
-    + `<div class="sc"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}${ticks}${line}</svg>`
+  const st = stats(A);
+  return `<div class="strip"><div class="sh"><span>Decode · last 60 s · ${tick(max)} max</span>${st ? `<span>avg ${st.avg.toFixed(2)} tok/window</span>` : ""}</div>`
+    + `<div class="sc" data-sc="dec"${pin ? ' data-pin="1"' : ""}><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" data-max="${max}">${baseLine}${ticks}${line}</svg>`
     + `<span class="tk">${tick(max)}</span><span class="tk mid">${tick(max / 2)}</span><span class="tk zero">0</span></div></div>`;
 }
 function slotCard(s, series, reqs, max, size, want) {
@@ -644,13 +654,15 @@ function drawSlots(all, allSeries, reqs, total) {
   const want = { draft, hit, cols: `repeat(${2 + draft + hit}, minmax(0, 1fr))${size === "full" ? " minmax(0, 1.3fr)" : ""}` };
   slotsLast = { slots, series, reqs, want, max };
   html($("#p-slots"), `<div class="scards n${n}">${slots.map(s => slotCard(s, series[s.id], reqs, max, size, want)).join("")}</div>`);
+  bindStrips($("#p-slots"));
   if (slotModal != null) {   // an open slot popup rides the same tick as the cards: figures, rows and the strip stay live
     const pop = document.querySelector(".modal .secfull");
     if (!pop) slotModal = null;
     else {
       const s = slots.find(x => x.id === slotModal);
       if (s) { const P = slotPopup(s, slotsLast); pop.outerHTML = P.html;
-        const hd = document.querySelector(".modal .mhd span"); if (hd) hd.innerHTML = P.title; }
+        const hd = document.querySelector(".modal .mhd span"); if (hd) hd.innerHTML = P.title;
+        const m = document.querySelector(".modal"); if (m) bindStrips(m); }
     }
   }
 }
@@ -663,6 +675,7 @@ $("#p-slots").addEventListener("click", e => {
   openModal(P.title, P.html);
   slotModal = s.id;
   const mb = document.querySelector(".modal .mbox"); if (mb) mb.classList.add("wide");
+  const mm = document.querySelector(".modal"); if (mm) bindStrips(mm);   // the popup's strips get their hover with the popup, not one poll later
 });
 // the same click from the keyboard on a focused tile or slot header
 $("#p-slots").addEventListener("keydown", e => {
@@ -703,19 +716,52 @@ function recordPrefill(M) {
     for (const b of q.keys()) if (b < sec - 90) q.delete(b);
   }
 }
-function prefillStrip(s) {
-  const q = prefillHist.get(s.id) || new Map();
+// the slot's prefill trace as a 60-bucket series plus its scale: the strip's own drawing and its hover share one source
+function prefillSeries(id) {
+  const q = prefillHist.get(id) || new Map();
   const sec = Math.floor(Date.now() / 1000);
   // seconds without samples were seconds not reading: draw 0, not a gap, so the trace spans the whole window
   // and drops to the baseline when prefill hands over to decode (Leon 12-05: "the line stops displaying")
   const a = Array.from({ length: 60 }, (_, j) => { const v = q.get(sec - 59 + j); return num(v) ? v : 0; });
   const nz = a.filter(v => v > 0);
   const max = nice(Math.max(1000, ...nz));
-  const y = v => 100 - 6 - Math.min(v, max) / max * 90;
+  return { a, max, y: v => 100 - 6 - Math.min(v, max) / max * 90 };
+}
+function prefillStrip(s, pin = false) {
+  const P = prefillSeries(s.id), a = P.a, max = P.max;
+  const nz = a.filter(v => v > 0);
+  const y = P.y;
   const line = lines(a, y).map(p => poly(p, `stroke="${s.state === "prefill" ? "var(--accent)" : nz.length ? "var(--fg-2)" : "var(--fg-3)"}" stroke-width="1.4"`)).join("");
   return `<div class="strip"><div class="sh"><span>Prefill · last 60 s · ${tick(max)} max</span></div>`
-    + `<div class="sc"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}${line}</svg>`
+    + `<div class="sc" data-sc="pre"${pin ? ' data-pin="1"' : ""}><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" data-max="${max}">${baseLine}${line}</svg>`
     + `<span class="tk">${tick(max)}</span><span class="tk mid">${tick(max / 2)}</span><span class="tk zero">0</span></div></div>`;
+}
+// the strips' hover after every paint: cards and popups are rebuilt each poll, so the overlay is re-bound to fresh elements.
+// a rebuild loses the element's hover index, which would blank the overlay until the pointer moves again: the index is
+// kept per slot and strip kind and re-painted onto the fresh element (cards and the popup of one slot share it, so both guides agree)
+const stripHover = new Map();
+function bindStrips(scope) {
+  if (!slotsLast) return;
+  scope.querySelectorAll(".strip .sc[data-sc]").forEach(sc => {
+    const card = sc.closest("[data-slot]"); if (!card) return;
+    const id = +card.dataset.slot, P = sc.dataset.sc === "pre" ? prefillSeries(id) : null;
+    const a = P ? P.a : slotsLast.series[id] || [];
+    if (a.length > 1) hoverChart(sc, a, P ? P.y : (v => 100 - 6 - Math.min(v, slotsLast.max) / slotsLast.max * 90));
+    const key = card.dataset.slot + ":" + sc.dataset.sc;
+    const prev = stripHover.get(key);
+    if (prev != null && prev < a.length) { sc._i = prev; if (sc._paint) sc._paint(); }
+    const paint0 = sc._paint;
+    sc._paint = () => { paint0(); if (sc._i == null) stripHover.delete(key); else stripHover.set(key, sc._i); };
+  });
+  fitStrips();
+}
+// the short a strip is, the fewer y-axis numbers fit: the mid guide yields first, then 0 - the max and 0 never overlap
+function fitStrips() {
+  document.querySelectorAll(".strip .sc").forEach(sc => {
+    const h = sc.clientHeight; if (!h) return;
+    sc.classList.toggle("tight", h < 44);
+    sc.classList.toggle("bare", h < 26);
+  });
 }
 // the popup's whole-card view, built from the last drawn data; drawSlots calls it too, so an open popup is live
 function slotPopup(s, D) {
@@ -724,7 +770,7 @@ function slotPopup(s, D) {
   const body = X.request + X.context + (D.want.draft ? X.drafting : "") + (D.want.hit ? X.experts : "");
   const api = API[s.api] || s.api;
   return { title: `Slot ${s.id + 1} · ${slotWord(s)}${api ? ` · ${esc(api)}` : ""}`,
-           html: `<div class="scard full secfull"><div class="secs" style="--secs:${cols}">${body}</div>${slotStrip(s, D.series[s.id] || [], D.max)}${prefillStrip(s)}</div>` };
+           html: `<div class="scard full secfull" data-slot="${s.id}"><div class="secs" style="--secs:${cols}">${body}</div>${slotStrip(s, D.series[s.id] || [], D.max, false)}${prefillStrip(s)}</div>` };
 }
 
 /* ---- Requests: queue and history | tokens per request | last and best, cache | totals ---- */
