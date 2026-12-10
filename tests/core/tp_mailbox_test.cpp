@@ -225,14 +225,10 @@ int main() {
         cudaMemcpy(r.data(), b1, nval * 2, cudaMemcpyDeviceToHost);
         ok = ok && r == want;
         check(ok, "fp32-wire residual-add exchange over 3 rounds, equal bits on both cards, equal to the host model");
-        cudaSetDevice(0);
-        cudaFree(d0);
-        cudaFree(b0);
-        cudaSetDevice(1);
-        cudaFree(d1);
-        cudaFree(b1);
 
-        // (2) the same exchange on a pinned open: both transports, both ranks the same load rule
+        // (2) the same exchange on a pinned open: both transports, both ranks the same load rule.  It continues
+        // the device path's accumulated state (one more round on top of the three above), so it reuses d0/d1/b0/b1;
+        // those stay ALIVE until both transports are done with them (freed after the block below).
         {
             TpMailbox pin;
             if (!pin.open(0, 1, kSlots, kBytes, err, false)) {
@@ -260,6 +256,15 @@ int main() {
                 pin.close();
             }
         }
+        // Both payload transports are done with the shared buffers; release them here.  (An earlier cut freed
+        // them before this point, leaving the pinned-path test reading and writing freed device memory - the
+        // use-after-free behind the first real-pair red.)
+        cudaSetDevice(0);
+        cudaFree(d0);
+        cudaFree(b0);
+        cudaSetDevice(1);
+        cudaFree(d1);
+        cudaFree(b1);
     }
 
     // (3) a kind disagreement at an equal count: card 1 records the BF16 add (kind 1), card 0 calls the fp32 add
