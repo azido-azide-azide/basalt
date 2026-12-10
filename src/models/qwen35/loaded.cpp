@@ -138,6 +138,9 @@ bool run_rope(const GgufFile& gg, dense::Geometry& g, const model::RopeFlags& ro
 
 
 Loaded::~Loaded() {
+#ifdef _WIN32
+    free_tp_load_scratch();
+#endif
     model_.reset();
     for (auto& [dev, b] : blocks_) {
         const core::OnDevice on(dev);
@@ -169,6 +172,9 @@ model::Result Loaded::plan(const model::LoadRequest& req, core::LoadPlan& reads,
 }
 
 model::Result Loaded::attach(const model::LoadRequest& req, std::vector<std::unique_ptr<model::ModelSession>>& sessions) {
+#ifdef _WIN32
+    free_tp_load_scratch();   // place is done: the slices' scratch is dead
+#endif
     if (std::string err; !dense::attach_drafter(*model_, err)) return {model::Status::Error, err};
     if (stage_.device >= 0) {
         std::string err;
@@ -176,6 +182,9 @@ model::Result Loaded::attach(const model::LoadRequest& req, std::vector<std::uni
         core::log_prompt_split("basalt qwen35", {stage_});
     }
     const uint64_t reserve = (uint64_t) vram_reserve(req).mib << 20;
+    if (tp_plan0_) {   // the tensor pair: rank 1's model now that its slices have landed, then the mailbox
+        if (model::Result r = attach_tp_pair(req); !r.ok()) return r;
+    }
     for (int i = 0; i < std::max(req.sessions, 1); ++i) {
         std::string err;
         // with the KV pool a slot costs nothing idle: slots past the first are made while the pool still holds one
@@ -195,6 +204,12 @@ model::Result Loaded::attach(const model::LoadRequest& req, std::vector<std::uni
 }
 
 bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std::string& err) {
+#ifdef _WIN32
+    free_tp_load_scratch();   // reset the buffers and the previous plan when plan() runs again
+    plan_ = core::LoadPlan{};
+    stage_plan_ = core::LoadPlan{};
+    queue_to_ = &plan_;
+#endif
     const std::string& path = req.paths.front();
     const GgufFile gg(path);
     desc_ = describe_meta(gg);
@@ -227,7 +242,7 @@ bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std
                           "held, so the floor is held already", core::kv_floor_text(req.kv_floor).c_str(),
                           req.gpus.mode == program::GpuMode::Split ? "a layer split" : "--kv-resident");
     const bool want_block = o.drafter == dense::Drafter::Block, want_mtp = o.drafter == dense::Drafter::Mtp;
-    if (moe_ && (req.gpus.cards.size() > 1 || want_block)) {
+    if (moe_ && (req.gpus.cards.size() > 1 || want_block || req.tp > 1)) {
         err = "qwen35moe: one card and the pack's MTP drafter only";
         return false;
     }
@@ -236,6 +251,17 @@ bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std
     dense::BlockDrafter bd_meta;
     if (want_block && !block_meta(gg, bd_meta, g.n_embd, g.n_layers, err)) return false;
     if (want_block) bd_meta.window = (int) std::min<int64_t>(bd_meta.window, req.max_context);
+    // tensor parallel: both cards hold every layer, a slice wide; rank 1 is the 2nd card named by --gpu
+    const int tp = req.tp == 2 ? 2 : 0;
+    if (req.tp > 1 && !tp) {
+        err = "qwen35: --tp " + std::to_string(req.tp) + " is not a card count this model runs";
+        return false;
+    }
+    if (tp) {
+        if (!tp_gates(req, g, o, want_mtp, err)) return false;
+    }
+    g_full_ = &g;
+    tp_plan_ = tp ? &*tp_plan0_ : nullptr;
     dense::Weights w;
     const int H = g.n_embd;
     // Allocate the token embedding before plan_cards() so any VRAM fallback (e.g. under WSL2's ~1 GiB pinned
@@ -266,12 +292,16 @@ bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std
     embd_dev_id_ = embd.device;
     plan_.add(embd_it);   // (the token embedding is never the prompt stage's)
     w.embd = static_cast<const uint16_t*>(embd.dev);
-    if (req.gpus.cards.size() > 1 && !plan_cards(gg, g, o, bd_meta, req, err)) return false;
+    if (!tp && req.gpus.cards.size() > 1 && !plan_cards(gg, g, o, bd_meta, req, err)) return false;
     stage_file_ = stage_plan_.file(path);
     // a layer split's later layers sit on the cards that hold them; two cards stay on the second card alone
     const bool many = bounds_.size() > 2;
     {   // each card's weights in one block
-        if (many) {
+        if (tp) {
+            if (!reserve_block_tp(gg, o, 0, *tp_plan0_, err)) return false;
+            const core::OnDevice on(tp_dev1_);
+            if (!reserve_block_tp(gg, o, 1, *tp_plan1_, err)) return false;
+        } else if (many) {
             const int nc = (int) bounds_.size() - 1;
             for (int c = 0; c < nc; ++c) {
                 const core::OnDevice on(req.gpus.cards[(size_t) c].device);
@@ -286,8 +316,9 @@ bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std
             }
         }
     }
-    // the prompt split's copy of the last layers: its card's block reserved now, its weights read in the start's pass
-    if (split_at_ == 0 && req.gpus.cards.size() > 1 && !plan_stage(gg, g, req.gpus, err)) return false;
+    // the prompt split's copy of the last layers: its card's block reserved now, its weights read in the start's pass.
+    // No second reader under TP: rank 1 already holds the card the prompt stage would read.
+    if (!tp && split_at_ == 0 && req.gpus.cards.size() > 1 && !plan_stage(gg, g, req.gpus, err)) return false;
     w.out_norm = floats(gg, "output_norm.weight", H, err);
     if (!w.out_norm || !linear(gg, "output", g.n_vocab, H, w.head, err)) return false;
     const int AQ = g.n_head * g.head_dim, KV = g.n_kv * g.head_dim;
@@ -326,6 +357,12 @@ bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std
                 chain_w[(size_t) c].layers.push_back(c == owner ? P : E);
             }
         }
+    }
+    if (tp) {   // rank 1's slices of every layer, on its own card
+        const uint64_t before = dev_bytes_;
+        if (!load_tp_rank1(gg, g, peer_w, err)) return false;
+        peer_bytes_ = dev_bytes_ - before;
+        dev_bytes_ = before;
     }
     dense::Weights stage_w;   // the prompt split's layers on its card (empty entries below them), queued on their own
     if (stage_.device >= 0) {
@@ -373,6 +410,11 @@ bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std
     if (split_at_ > 0 && !many)
         basalt::log::info("basalt qwen35", "layer split: %.2f GiB of layers %d-%d on CUDA%d", (double) peer_bytes_ / 1073741824.0, split_at_,
                           g.n_layers - 1, req.gpus.cards[1].device);
+    if (tp) {
+        basalt::log::info("basalt qwen35", "tensor parallel: rank0 %.2f GiB on CUDA0, rank1 %.2f GiB on CUDA%d (both hold all %d layers, half wide)",
+                          (double) dev_bytes_ / 1073741824.0, (double) peer_bytes_ / 1073741824.0, tp_dev1_, g.n_layers);
+        if (!tp_headroom(req, o, w.dflash, free_b, err)) return false;
+    }
     o.host_embedding_bytes = embd_ ? embd_bytes : 0;
     o.gpu_weight_bytes = dev_bytes_ + peer_bytes_ + (embd_dev_ ? embd_bytes : 0);
     o.layer_end = split_at_;
@@ -391,7 +433,7 @@ bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std
     const uint64_t full_s = dense::session_bytes(g, o.max_context, mtp, o.kv_format(), o.kv_resident, 0, split_at_);
     const uint64_t need_b = dense::shared_bytes(g, o.max_context, o.sessions, o.kv_format(), o.kv_resident) +
                             (o.kv_pool ? full_s : (uint64_t) o.sessions * full_s) +
-                            (req.gpus.cards.size() < 2 ? 0
+                            (tp || req.gpus.cards.size() < 2 ? 0
                              : split_at_ > 0           ? dense::stage_main_bytes(g, w.dflash)
                                                        : dense::prompt_split_main_bytes(g, w.dflash, o.max_context));
     if (const uint64_t host_b = dense::session_host_bytes(g, o.max_context, o.kv_format(), o.kv_resident))
@@ -400,7 +442,7 @@ bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std
                           (double) host_b / 1073741824.0);
     const uint64_t reserve = (uint64_t) vram_reserve(req).mib << 20;
     const uint64_t spare_b = reserve + (512ull << 20);
-    if (need_b + spare_b > free_b) {
+    if (!tp && need_b + spare_b > free_b) {
         err = basalt::core::refuse_settings("qwen35: " + std::to_string((long long) o.sessions) + " session(s) of " +
                                             std::to_string((long long) o.max_context) + " cells need " +
                                             std::to_string((unsigned long long) (need_b >> 20)) + " MiB, " +
@@ -408,8 +450,17 @@ bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std
                                             " MiB are free; lower --max-context or --max-running");
         return false;
     }
-    model_ = dense::make_model(g, w, o, err);
+    model_ = dense::make_model(tp ? tp_plan0_->geom : g, w, o, err);
     if (!model_) return false;
+    if (tp) {   // the pair's rank 1 model is built in attach(), once its slices have landed
+        tp_stage_reads();
+        peer_w1_ = std::move(peer_w);
+        tp_o0_ = o;
+        w0_head_ = w.head;
+        w0_embd_ = w.embd;
+        reads.append(plan_);
+        return true;
+    }
     if (many) {
         std::vector<int> devs;
         devs.reserve(req.gpus.cards.size());
@@ -748,6 +799,8 @@ bool Loaded::reserve_block(const GgufFile& gg, const dense::Options& o, int lo, 
     return true;
 }
 
+// ---- tensor parallel: the definitions are in loaded_tp.cpp (the 1000-line source cap) ----
+
 // `bytes` of the current device's block (256-byte aligned)
 void* Loaded::take(uint64_t bytes, const std::string& name, std::string& err) {
     int dev = 0;
@@ -785,7 +838,11 @@ void Loaded::queue(const GgufFile& gg, const TensorInfo& t, void* dst) {
 
 const float* Loaded::floats(const GgufFile& gg, const std::string& name, int64_t elems, std::string& err) {
     const TensorInfo* t = need(gg, name, kTypeF32, elems, err);
-    return t ? (const float*) upload(gg, *t, err) : nullptr;
+    if (!t) return nullptr;
+    if (tp_plan_) {
+        if (auto sl = tp_slice_for(name, *tp_plan_, *g_full_)) return (const float*) upload_slice(gg, *t, *sl, err);
+    }
+    return (const float*) upload(gg, *t, err);
 }
 
 // two BF16 tensors in one buffer, the first then the second
@@ -793,6 +850,9 @@ const uint16_t* Loaded::bf16_pair(const GgufFile& gg, const std::string& a, cons
     const TensorInfo* ta = need(gg, a, kTypeBf16, elems, err);
     const TensorInfo* tb = ta ? need(gg, b, kTypeBf16, elems, err) : nullptr;
     if (!tb) return nullptr;
+    if (tp_plan_) {
+        if (auto sl = tp_slice_for(a, *tp_plan_, *g_full_)) return bf16_pair_slice(gg, *ta, *tb, *sl, err);
+    }
     void* d = take(tensor_payload_bytes(*ta) + tensor_payload_bytes(*tb), a, err);
     if (!d) return nullptr;
     uint64_t at = 0;
@@ -822,8 +882,22 @@ bool Loaded::linear(const GgufFile& gg, const std::string& base, int64_t rows, i
     l.type = type;
     l.rows = rows;
     l.cols = cols;
-    l.w = upload(gg, *t, err);
-    if (!l.w) return false;
+    if (tp_plan_) {
+        if (auto sl = tp_slice_for(base + ".weight", *tp_plan_, *g_full_)) {   // the card's slice, repacked
+            l.w = upload_slice(gg, *t, *sl, err);
+            if (!l.w) return false;
+            int64_t keep = 0;
+            for (const core::GdnRun& r : sl->runs) keep += r.len;
+            if (sl->cols) l.cols = keep;
+            else l.rows = keep;
+        } else {
+            l.w = upload(gg, *t, err);   // a shared matrix (there are none below blk.): whole on each card
+            if (!l.w) return false;
+        }
+    } else {
+        l.w = upload(gg, *t, err);
+        if (!l.w) return false;
+    }
     if (type == kTypeNvfp4Planes || type == kTypeF8) {
         auto sc = tensors_.find(base + ".scale");
         if (type == kTypeF8 && base == "output" && sc != tensors_.end() && (int64_t) sc->second.elements() == rows && rows > 1) {

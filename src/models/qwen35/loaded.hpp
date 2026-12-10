@@ -9,6 +9,7 @@
 #include "basalt/core/cuda_cc.hpp"
 #include "basalt/core/diag.hpp"
 #include "basalt/core/kv_floor.hpp"
+#include "basalt/dense/tp.hpp"
 #include "basalt/kernels/moe_ffn.hpp"
 #include "basalt/core/on_device.hpp"
 #include "basalt/core/loader.hpp"
@@ -20,6 +21,7 @@
 #include "basalt/model/peer_hooks.hpp"
 #include "basalt/model/split_hooks.hpp"
 #include "basalt/model/rope_flags.hpp"
+#include "basalt/platform/memory.hpp"
 #include "basalt/program/options.hpp"
 #include "basalt/log.hpp"
 #include "basalt/platform/file.hpp"
@@ -29,11 +31,15 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <optional>
+#include <thread>
+#include <vector>
 
 namespace basalt::models::qwen35 {
 
@@ -83,6 +89,38 @@ private:
     const uint16_t* bf16_pair(const GgufFile& gg, const std::string& a, const std::string& b, int64_t elems, std::string& err);
     bool linear(const GgufFile& gg, const std::string& base, int64_t rows, int64_t cols, dense::Linear& l, std::string& err);
 
+    // ---- tensor parallel: a card's slice of a pack tensor ------------------------------------------------
+    //
+    // The row-parallel matrices (qkv/conv, z, the per-head scalars, q, k, v, gate, up) take whole runs of output
+    // rows; the column-parallel ones (o, ssm_out, down) take runs of their K columns, repacked per block.  The
+    // runs are the dense::tp plan's; payload_fragments turns one into the byte spans of THIS tensor's type.
+
+    struct TpSlice {
+        std::vector<core::GdnRun> runs;
+        bool cols = false;                ///< the runs are over the column (K) axis, not the row axis
+        int64_t rows = 0, n_cols = 0;     ///< the full tensor's dimensions, kernels' order
+    };
+
+    static std::optional<TpSlice> tp_slice_for(const std::string& name, const dense::tp::RankPlan& p, const dense::Geometry& g);
+    uint64_t tp_slice_bytes(const TensorInfo& t, const dense::tp::RankPlan& p) const;
+    void queue_slice(const GgufFile& gg, const TensorInfo& t, const std::vector<dense::tp::Frag>& frags, void* dst);
+    void* upload_slice(const GgufFile& gg, const TensorInfo& t, const TpSlice& sl, std::string& err);
+    const uint16_t* bf16_pair_slice(const GgufFile& gg, const TensorInfo& ta, const TensorInfo& tb, const TpSlice& sl,
+                                    std::string& err);
+    bool reserve_block_tp(const GgufFile& gg, const dense::Options& o, int rank, const dense::tp::RankPlan& p, std::string& err);
+    bool carve_block(const GgufFile& gg, uint64_t bytes, std::string& err);
+    // the pair's gates, rank 1's slices, its room checks and its mailbox hand: all in loaded_tp.cpp
+    bool tp_gates(const model::LoadRequest& req, const dense::Geometry& g, const dense::Options& o, bool want_mtp, std::string& err);
+    bool load_tp_rank1(const GgufFile& gg, const dense::Geometry& g, dense::Weights& peer_w, std::string& err);
+    bool tp_headroom(const model::LoadRequest& req, const dense::Options& o, const dense::BlockDrafter& dflash,
+                     uint64_t free_b, std::string& err);
+    model::Result attach_tp_pair(const model::LoadRequest& req);
+    void tp_stage_reads();
+#ifdef _WIN32
+    // Free the temporary TP-slice RAM buffers after the weights land, or before a new plan.
+    void free_tp_load_scratch();
+#endif
+
     model::ModelDesc desc_;
     dense::ModelPtr model_;
     std::map<std::string, TensorInfo> tensors_;
@@ -109,6 +147,27 @@ private:
     uint64_t peer_bytes_ = 0;            // the weights there
     core::PromptStage stage_;         // the prompt split's stage (device -1: none)
     int stage_lo_ = 0;                // its first layer, as the share cut it
+    const dense::Geometry* g_full_ = nullptr;      // the pack's geometry, for the tensor-parallel slice dimensions
+    const dense::tp::RankPlan* tp_plan_ = nullptr;   // set while a tensor-parallel card's weights load
+    int tp_dev1_ = 1;                             // the tensor pair's rank 1 device
+    std::optional<dense::tp::RankPlan> tp_plan0_, tp_plan1_;   // the pair's two card plans
+    dense::Weights peer_w1_;                          ///< rank 1's layer weights, kept for attach()
+    dense::Options tp_o0_;                            ///< the run's options, kept for rank 1's model
+    dense::Linear w0_head_{};                         ///< the head as loaded, for rank 1's type
+    const uint16_t* w0_embd_ = nullptr;               ///< the embedding as rank 0 reads it, for rank 1's plan
+#ifdef _WIN32
+    struct StagedTpSlice {
+        uint64_t file_off = 0;
+        uint64_t full_bytes = 0;
+        uint64_t alloc_bytes = 0;
+        uint8_t* buf = nullptr;
+        uint64_t total[2] = {0, 0};
+        void* dst[2] = {nullptr, nullptr};
+        int dev[2] = {-1, -1};
+        std::vector<dense::tp::Frag> frags[2];
+    };
+    std::map<std::string, StagedTpSlice> tp_staged_;   // the TP sliced matrices' RAM buffers
+#endif
     // what the hooks read while a start plans its cards
     const GgufFile* gg_ = nullptr;
     const dense::Geometry* geo_ = nullptr;
