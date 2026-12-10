@@ -254,6 +254,40 @@ struct AddBf16 {
     }
 };
 
+// Publish this card's RAW fp32 partial (the FP32-wire arm of the fused add); combine widens the residual and both
+// raw partials to fp32, adds them in the fixed order (base, own, peer) and rounds the sum once back into the
+// residual, so both cards keep equal bits.  A vector carries four values (the BF16 wire carries eight).
+struct AddF32 {
+    const float* mine;
+    uint2* base;   // BF16 residual rows: four values (8 B) per vector index
+    __device__ inline Vec load_mine(int v) {
+        const float4* f = reinterpret_cast<const float4*>(mine);
+        return *reinterpret_cast<const Vec*>(&f[v]);   // Vec <-> float4 are 16-byte interchangeable (SumF32 style)
+    }
+    __device__ inline void finish(int base_i, Vec (&mine)[kG], Vec (&peer)[kG], const int vecs) {
+#pragma unroll
+        for (int j = 0; j < kG; ++j) {
+            const int v = base_i + j * 32;
+            if (v >= vecs) continue;
+            const float4* a = reinterpret_cast<const float4*>(&mine[j]);
+            const float4* b = reinterpret_cast<const float4*>(&peer[j]);
+            const uint2 x = base[v];
+            const __nv_bfloat162 xlo = *reinterpret_cast<const __nv_bfloat162*>(&x.x);
+            const __nv_bfloat162 xhi = *reinterpret_cast<const __nv_bfloat162*>(&x.y);
+            const __nv_bfloat162 lo = __floats2bfloat162_rn(
+                __fadd_rn(__fadd_rn(__low2float(xlo), a->x), b->x),
+                __fadd_rn(__fadd_rn(__high2float(xlo), a->y), b->y));
+            const __nv_bfloat162 hi = __floats2bfloat162_rn(
+                __fadd_rn(__fadd_rn(__low2float(xhi), a->z), b->z),
+                __fadd_rn(__fadd_rn(__high2float(xhi), a->w), b->w));
+            uint2 s;
+            s.x = *reinterpret_cast<const uint32_t*>(&lo);
+            s.y = *reinterpret_cast<const uint32_t*>(&hi);
+            base[v] = s;
+        }
+    }
+};
+
 // Publish the fp32 partial as-is; combine adds in fp32 (commutative, so the cards' bits agree), replaces the
 // partial and optionally stores the sum rounded once to BF16. A vector carries four values.
 struct SumF32 {
@@ -290,7 +324,7 @@ struct SumF32 {
 // Rank 1's call for a round comes first (the drivers queue the deep card's step ahead); rank 0's compares.
 // Zero: off (a reopen clears it). The kind rides above the count: no payload reaches kKindUnit values.
 constexpr size_t kKindUnit = size_t(1) << 48;
-const char* kind_name(size_t kind) { return kind == 0 ? "bf16" : kind == 1 ? "add" : "f32"; }
+const char* kind_name(size_t kind) { return kind == 0 ? "bf16" : kind == 1 ? "add" : kind == 2 ? "f32" : "addf32"; }
 bool n_agree(size_t* last, size_t slot, int rank, size_t n, size_t kind, std::string& err) {
     const size_t key = n + kind * kKindUnit;
     if (rank != 0) { last[slot] = key; return true; }
@@ -316,6 +350,16 @@ __global__ __launch_bounds__(kBlockThreads) void exchange_add_bf16_kernel(
     int rank, bool wt) {
     exchange_stage(rank, mine_payload, mine_flags, peer_payload, peer_flags, epochs, reads, hang, vecs, wt,
                    AddBf16{mine, base});
+}
+
+// The FP32-wire fused add (BASALT_TP_WIRE=fp32): the crossing bytes are the raw fp32 partials, the combine is
+// AddF32's - the same fixed order and single rounding as the BF16 wire's AddBf16.
+__global__ __launch_bounds__(kBlockThreads) void exchange_add_f32_kernel(
+    const float* mine, uint2* base, Vec* mine_payload, uint32_t* mine_flags,
+    const Vec* peer_payload, const uint32_t* peer_flags, uint32_t* epochs, uint32_t* reads, uint32_t* hang, int vecs,
+    int rank, bool wt) {
+    exchange_stage(rank, mine_payload, mine_flags, peer_payload, peer_flags, epochs, reads, hang, vecs, wt,
+                   AddF32{mine, base});
 }
 
 __global__ __launch_bounds__(kBlockThreads) void exchange_f32_kernel(
@@ -707,6 +751,33 @@ bool TpMailbox::exchange_add_bf16(int rank, size_t slot, const float* mine, uint
         s.flags[1 - rank], s.epochs[rank], s.reads[rank], hang_, static_cast<int>(vecs), rank, dev_payload_);
     if (cudaGetLastError() != cudaSuccess) {
         err = "tp mailbox: launching the add exchange failed";
+        return false;
+    }
+    return true;
+}
+
+bool TpMailbox::exchange_add_f32(int rank, size_t slot, const float* mine, uint16_t* base, size_t n,
+                                 void* stream, std::string& err) {
+    // A vector carries four values of `mine` (fp32) and of `base` (BF16, 8 B).
+    if (n == 0 || n % 4 != 0) {
+        err = "tp mailbox: an fp32 add exchange's value count is not a multiple of four";
+        return false;
+    }
+    const size_t vecs = n / 4;
+    if (slot >= n_slots_ || vecs * kVecBytes > slot_bytes_) {
+        err = "tp mailbox: an fp32 add exchange's payload is out of range";
+        return false;
+    }
+    if (last_n_.size() < n_slots_) last_n_.assign(n_slots_, 0);
+    if (!n_agree(last_n_.data(), slot, rank, n, 3, err)) return false;
+    const Slot& s = slot_views_[slot];
+    const OnDevice on(rank == 0 ? dev0_ : dev1_);
+    exchange_add_f32_kernel<<<exchange_grid(vecs, rank), kBlockThreads, 0,
+                               static_cast<cudaStream_t>(stream)>>>(
+        mine, reinterpret_cast<uint2*>(base), s.payload[rank], s.flags[rank], s.payload[1 - rank],
+        s.flags[1 - rank], s.epochs[rank], s.reads[rank], hang_, static_cast<int>(vecs), rank, dev_payload_);
+    if (cudaGetLastError() != cudaSuccess) {
+        err = "tp mailbox: launching the fp32 add exchange failed";
         return false;
     }
     return true;
