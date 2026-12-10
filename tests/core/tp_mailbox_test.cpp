@@ -176,10 +176,12 @@ int main() {
         cudaFree(b1);
     }
 
-    // ---- TP-6: the FP32-wire fused add (BASALT_TP_WIRE=fp32).  base = bf16(fp32(base) + fp32(mine0) + fp32(mine1))
-    // with the RAW fp32 partials crossing the wire (no per-partial BF16 rounding); the combine order (base, own,
-    // peer) and the single rounding at the residual are the BF16 wire's.  Equal bits on both cards, equal to the
-    // host model - on both payload transports, at the geometry bounds, and against a kind disagreement.
+    // ---- TP-6: the FP32-wire fused add (BASALT_TP_WIRE=fp32).  base = bf16(fp32(base) + (fp32(mine0) + fp32(mine1)))
+    // with the RAW fp32 partials crossing the wire (no per-partial BF16 rounding); the single rounding at the
+    // residual is the BF16 wire's, and the partial sub-sum is added FIRST so it is order-independent (fp32 add
+    // commutes) - the two cards swap own/peer, and a left-associative (base+own)+peer would round their residuals
+    // differently wherever the fp32 intermediates straddle a bf16 midpoint.  Equal bits on both cards, equal to
+    // the host model - on both payload transports, at the geometry bounds, and against a kind disagreement.
     {
         // (1) the device path: three rounds, equal to the host reference, equal bits on both cards
         const size_t nval = 640 * 4;   // a multiple of four (the fp32 vector width); 2560 values = 10 KiB of wire
@@ -192,7 +194,7 @@ int main() {
         }
         std::vector<uint16_t> want(nval);
         for (size_t i = 0; i < nval; ++i)
-            want[i] = rn_bf16((to_f(base[i]) + m0[i]) + m1[i]);   // (base + own) + peer, one rounding at the residual
+            want[i] = rn_bf16(to_f(base[i]) + (m0[i] + m1[i]));   // base + (own + peer): the partial sub-sum is order-independent, one rounding at the residual
         float *d0, *d1;
         uint16_t *b0, *b1;
         cudaSetDevice(0);
@@ -215,7 +217,7 @@ int main() {
             cudaStreamSynchronize(s1);
             cudaStreamSynchronize(s0);
             for (size_t i = 0; i < nval; ++i)
-                want[i] = base[i] = rn_bf16((to_f(base[i]) + m0[i]) + m1[i]);
+                want[i] = base[i] = rn_bf16(to_f(base[i]) + (m0[i] + m1[i]));
         }
         std::vector<uint16_t> r(nval);
         cudaSetDevice(0);
@@ -225,14 +227,11 @@ int main() {
         cudaMemcpy(r.data(), b1, nval * 2, cudaMemcpyDeviceToHost);
         ok = ok && r == want;
         check(ok, "fp32-wire residual-add exchange over 3 rounds, equal bits on both cards, equal to the host model");
-        cudaSetDevice(0);
-        cudaFree(d0);
-        cudaFree(b0);
-        cudaSetDevice(1);
-        cudaFree(d1);
-        cudaFree(b1);
 
-        // (2) the same exchange on a pinned open: both transports, both ranks the same load rule
+        // (2) the same exchange on a pinned open: both transports, both ranks the same load rule.  The partial and
+        // residual buffers stay ALIVE across this open - freeing them after test (1) would be a use-after-free here
+        // (the pinned exchange reads d1/d0 and writes b1/b0, and a cudaMemcpy off a freed pointer leaves a stale
+        // runtime error behind that the NEXT test's launch check picks up as a false failure).
         {
             TpMailbox pin;
             if (!pin.open(0, 1, kSlots, kBytes, err, false)) {
@@ -248,7 +247,7 @@ int main() {
                 cudaStreamSynchronize(s0);
                 std::vector<uint16_t> wantp(nval);
                 for (size_t i = 0; i < nval; ++i)
-                    wantp[i] = rn_bf16((to_f(base[i]) + m0[i]) + m1[i]);   // base/b0 are the 3-round values; one more round
+                    wantp[i] = rn_bf16(to_f(base[i]) + (m0[i] + m1[i]));   // base/b0 are the 3-round values; one more round
                 std::vector<uint16_t> rp(nval);
                 cudaSetDevice(0);
                 cudaMemcpy(rp.data(), b0, nval * 2, cudaMemcpyDeviceToHost);
@@ -260,6 +259,12 @@ int main() {
                 pin.close();
             }
         }
+        cudaSetDevice(0);
+        cudaFree(d0);
+        cudaFree(b0);
+        cudaSetDevice(1);
+        cudaFree(d1);
+        cudaFree(b1);
     }
 
     // (3) a kind disagreement at an equal count: card 1 records the BF16 add (kind 1), card 0 calls the fp32 add
@@ -324,7 +329,7 @@ int main() {
         }
         std::vector<uint16_t> want(nval);
         for (size_t i = 0; i < nval; ++i)
-            want[i] = rn_bf16((to_f(base[i]) + m0[i]) + m1[i]);
+            want[i] = rn_bf16(to_f(base[i]) + (m0[i] + m1[i]));
         float *d0, *d1;
         uint16_t *b0, *b1;
         cudaSetDevice(0);
