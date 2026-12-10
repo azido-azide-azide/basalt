@@ -412,7 +412,6 @@ bool FileExpertSource::plan_cache_complement(
                 return false;
             }
         }
-    stop_landing_pinner();
         host = (const uint8_t*) arena;
     }
 
