@@ -152,6 +152,23 @@ void prod_group(Model& m, const float* x, const void* xq, int type, std::initial
         prod(m, *o.l, xq, o.y, T, s);
     }
 }
+// TP-6 wire selection: one fused add exchange on the tensor pair.  The fp32 form (BASALT_TP_WIRE=fp32) carries
+// the raw fp32 partials when the pair's knob asked for it AND this exchange's fp32 payload (n*4 bytes) fits the
+// slot - in capped mode the whole-chunk prefill exchanges stay on the BF16 wire while decode-window exchanges
+// (about a hundred times under the bound) always cross fp32.  Both cards compute the same rule from the same
+// slot_bytes and n (one process), so the pair's kinds agree; n_agree is the backstop.
+void tp_exchange_add(Model& m, float* part, uint16_t* base, int64_t n, cudaStream_t s) {
+    const size_t slot = m.tp->epi[m.tp_rank]++ & 1;
+    std::string e;
+    const bool ok = m.tp->wire_f32 && (size_t) n * 4 <= m.tp->mb.slot_bytes()
+                        ? m.tp->mb.exchange_add_f32(m.tp_rank, slot, part, base, (size_t) n, s, e)
+                        : m.tp->mb.exchange_add_bf16(m.tp_rank, slot, part, base, (size_t) n, s, e);
+    if (!ok) {
+        basalt::log::error("dense tp", "%s", e.c_str());
+        m.tp->mb.poison();   // the rounds no longer pair: the driver refuses the launch, the sync refuses the picks
+    }
+}
+
 // x [T][rows] += scale W y into the BF16 residual (the add in fp32, rounded once; in the window gemm's epilogue)
 void prod_add(Model& m, const Linear& l, const void* yq, uint16_t* x, int T, cudaStream_t s) {
     if (m.tp) {   // the card's partial (weight scale applied) stays in the product's FP32 scratch; the exchange
@@ -165,11 +182,7 @@ void prod_add(Model& m, const Linear& l, const void* yq, uint16_t* x, int T, cud
             mmq_run(m, l, yq, part, T, s);
             if (l.scale) kernels::scale_values(part, l.scale, (int64_t) T * l.rows, s);
         }
-        std::string e;
-        if (!m.tp->mb.exchange_add_bf16(m.tp_rank, m.tp->epi[m.tp_rank]++ & 1, part, x, (size_t) T * l.rows, s, e)) {
-            basalt::log::error("dense tp", "%s", e.c_str());
-            m.tp->mb.poison();   // the rounds no longer pair: the driver refuses the launch, the sync refuses the picks
-        }
+        tp_exchange_add(m, part, x, (int64_t) T * l.rows, s);
         return;
     }
     if (on_wg(l.type)) {
@@ -469,11 +482,7 @@ uint16_t* bf(float* p) { return reinterpret_cast<uint16_t*>(p); }
 // card's FP32 partial instead, and the two cards' partials and the residual meet over the mailbox (one rounding).
 // `base` is the range's first residual row; `n` is the range's value count (rows x rows-per-row).
 void tp_chunk_add(Model& m, float* part, uint16_t* base, int64_t n, cudaStream_t s) {
-    std::string e;
-    if (!m.tp->mb.exchange_add_bf16(m.tp_rank, m.tp->epi[m.tp_rank]++ & 1, part, base, (size_t) n, s, e)) {
-        basalt::log::error("dense tp", "%s", e.c_str());
-        m.tp->mb.poison();   // the chunk's rounds no longer pair: the caller's sync refuses the read
-    }
+    tp_exchange_add(m, part, base, n, s);
 }
 
 // The split form: publish this card's partial and leave the exchange open, so the caller can queue the other row

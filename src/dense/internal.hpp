@@ -176,6 +176,11 @@ struct TpHand {
     // per-rank exchange counters: the k-th exchange of card 0 pairs with the k-th of card 1 and they must pick
     // the same slot, which a shared counter would break the moment the drivers interleave the cards' enqueues
     size_t epi[2] = {0, 0};     ///< exchanges so far, per body (each body's step starts its own at 0; slots alternate by it)
+    // the wire-precision knob (BASALT_TP_WIRE, read once at attach): fp32 exchanges carry the raw fp32 partials
+    // (TpMailbox::exchange_add_f32); `capped` says the slots stayed BF16-sized (the doubled VMM region did not
+    // take), so only exchanges whose fp32 payload fits the slot cross fp32 and the rest stay on the BF16 wire
+    bool wire_f32 = false;
+    bool wire_capped = false;
     ~TpHand();
 };
 

@@ -746,31 +746,78 @@ TpHand::~TpHand() {
 bool attach_tp(Model& m, ModelPtr peer, int dev, int64_t chunk_tokens, std::string& err) {
     int main_dev = 0;
     cudaGetDevice(&main_dev);
+    // The wire-precision knob (read once; both cards run in this process): BASALT_TP_WIRE=bf16 (default; unset OR
+    // empty) crosses the BF16 rounding of each partial, fp32 crosses the raw fp32 partials (the wire's bytes only -
+    // the combine order and the single rounding at the residual are the same). An invalid value fails here, loudly.
+    const char* wire = std::getenv("BASALT_TP_WIRE");
+    const bool wire_set = wire != nullptr && *wire != '\0';
+    const bool wire_f32 = wire_set && std::strcmp(wire, "fp32") == 0;
+    if (wire_set && !wire_f32 && std::strcmp(wire, "bf16") != 0) {
+        err = m.o.arch + ": tensor pair: BASALT_TP_WIRE must be bf16 or fp32 (got '" + std::string(wire) + "')";
+        return false;
+    }
+    // The split exchange's fp32 sibling does not exist (the overlap schedule is parked, default OFF): refuse the
+    // combination rather than silently keep those exchanges on the BF16 wire.
+    if (wire_f32 && std::getenv("BASALT_TP_OVERLAP") != nullptr) {
+        err = m.o.arch + ": tensor pair: BASALT_TP_WIRE=fp32 does not run with BASALT_TP_OVERLAP (the split "
+                    "exchange has no fp32 form; the overlap schedule is parked)";
+        return false;
+    }
     auto h = std::make_unique<TpHand>();
     h->peer_model = std::move(peer);
     h->peer = h->peer_model.get();
     h->peer_dev = dev;
+    h->wire_f32 = wire_f32;
     // one mailbox for the pair: two slots (a body's exchanges alternate between them), each big enough for a whole
-    // prompt chunk's residual rows - the widest payload one exchange carries
-    const size_t slot_bytes = (size_t) chunk_tokens * (size_t) m.g.n_embd * 2;
-    if (!h->mb.open(main_dev, dev, 2, slot_bytes, err)) {
-        err = m.o.arch + ": tensor pair: " + err;
-        return false;
+    // prompt chunk's residual rows - the widest payload one exchange carries. The BF16 wire carries two bytes per
+    // value; the fp32 wire carries four, so it first tries the doubled region (full mode) and - when that region
+    // does not take a device payload - retries the measured-fit BF16-sized region with a payload-fit cap: the
+    // exchanges whose fp32 payload fits the slot cross fp32 (decode windows always do), the rest stay BF16.
+    const size_t bf16_slot = (size_t) chunk_tokens * (size_t) m.g.n_embd * 2;
+    size_t slot_bytes = bf16_slot;
+    bool have_mb = false;
+    if (wire_f32) {
+        std::string e1;
+        if (h->mb.open(main_dev, dev, 2, bf16_slot * 2, e1) && h->mb.device_payload()) {
+            slot_bytes = bf16_slot * 2;
+            have_mb = true;
+        }
+        if (!have_mb) h->mb.close();   // open() falling back to pinned at the doubled size is not full mode
+    }
+    if (!have_mb) {
+        if (!h->mb.open(main_dev, dev, 2, slot_bytes, err)) {
+            err = m.o.arch + ": tensor pair: " + err;
+            return false;
+        }
+        h->wire_capped = wire_f32;
     }
     h->peer->tp = h.get();
     h->peer->tp_rank = 1;
     const bool device_payload = h->mb.device_payload();   // before the move: h is null afterwards
+    // the wire-state line IS the config line every measured number carries (the ABBA arms grep it per arm)
+    std::string wire_state = !wire_f32 ? "wire bf16"
+                            : !h->wire_capped ? "wire fp32 (full)"
+                                              : "wire fp32 (capped: exchanges of up to " +
+                                                    std::to_string(slot_bytes / 4) + " values cross fp32, larger stay bf16)";
     m.tp_own = std::move(h);
     m.tp = m.tp_own.get();
     m.tp_rank = 0;
     kernels::wgemm::plan_device(main_dev);   // the pair plans products as rank 0's (both ran under its device so far)
     basalt::log::info("basalt dense", "tensor pair: CUDA%d and CUDA%d run every layer half-wide; %lld MiB of exchange "
-                          "slots (%zu x %zu), %s payload", main_dev, dev, (long long) (2 * slot_bytes >> 20),
-                      (long long) chunk_tokens, (size_t) m.g.n_embd, device_payload ? "device" : "pinned");
+                          "slots (%zu x %zu), %s payload, %s", main_dev, dev, (long long) (2 * slot_bytes >> 20),
+                      (long long) chunk_tokens, (size_t) m.g.n_embd, device_payload ? "device" : "pinned",
+                      wire_state.c_str());
     return true;
 }
 
 bool tp_session(Model& m, SessionState& st, std::string& err) {
+    // The peer's session must keep its cells and state whole: the KV pool's on-demand backing runs through the main
+    // session's kv_back alone, so a pooled peer's elastic regions would never be backed (the adapter clears kv_pool
+    // on rank 1's options; this guard pins the invariant).
+    if (m.tp->peer->o.kv_pool) {
+        err = m.o.arch + ": the tensor pair's rank 1 cannot take a pooled session (its cells would never back)";
+        return false;
+    }
     st.peer.reset(new SessionState());
     st.peer->dev = m.tp->peer_dev;
     const core::OnDevice on(m.tp->peer_dev);
