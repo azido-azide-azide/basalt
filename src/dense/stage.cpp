@@ -746,14 +746,16 @@ TpHand::~TpHand() {
 bool attach_tp(Model& m, ModelPtr peer, int dev, int64_t chunk_tokens, std::string& err) {
     int main_dev = 0;
     cudaGetDevice(&main_dev);
-    // The wire-precision knob (read once; both cards run in this process): BASALT_TP_WIRE=bf16 (default; unset OR
-    // empty) crosses the BF16 rounding of each partial, fp32 crosses the raw fp32 partials (the wire's bytes only -
-    // the combine order and the single rounding at the residual are the same). An invalid value fails here, loudly.
+    // The wire-precision knob (read once; both cards run in this process): BASALT_TP_WIRE unset selects the
+    // default bf16 (today's bits); fp32 crosses the raw fp32 partials (the wire's bytes only - the combine order
+    // and the single rounding at the residual are the same). A SET value must be exactly bf16 or fp32: anything
+    // else - including empty-but-set - fails here, loudly, never a silent fallback to the default.
     const char* wire = std::getenv("BASALT_TP_WIRE");
-    const bool wire_set = wire != nullptr && *wire != '\0';
-    const bool wire_f32 = wire_set && std::strcmp(wire, "fp32") == 0;
-    if (wire_set && !wire_f32 && std::strcmp(wire, "bf16") != 0) {
-        err = m.o.arch + ": tensor pair: BASALT_TP_WIRE must be bf16 or fp32 (got '" + std::string(wire) + "')";
+    const bool wire_f32 = wire != nullptr && std::strcmp(wire, "fp32") == 0;
+    if (wire != nullptr && !wire_f32 && std::strcmp(wire, "bf16") != 0) {
+        err = m.o.arch + ": tensor pair: BASALT_TP_WIRE must be bf16 or fp32" +
+              (*wire == '\0' ? " (it is set but empty - unset it for the default, or set bf16/fp32)"
+                             : " (got '" + std::string(wire) + "')");
         return false;
     }
     // The split exchange's fp32 sibling does not exist (the overlap schedule is parked, default OFF): refuse the
