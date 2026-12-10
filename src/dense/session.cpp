@@ -46,8 +46,14 @@ bool init_state(Model& m, SessionState& st, std::string& err) {
         err = "cannot create a CUDA stream";
         return false;
     }
-    // the drafter's state, the logits and the picks on the card that holds layer 0
-    const bool head = m.lb == 0, mtp = head && m.o.drafter == Drafter::Mtp, block = head && m.o.drafter == Drafter::Block;
+    for (cudaEvent_t& e : st.tp_e)
+        if (cudaEventCreateWithFlags(&e, cudaEventDisableTiming) != cudaSuccess) {
+            err = "cannot create a CUDA event";
+            return false;
+        }
+    // the drafter's state, the logits and the picks on the card that holds layer 0 (the tensor pair's rank 1 keeps none)
+    const bool head = m.lb == 0 && !m.tp_rank, mtp = head && m.o.drafter == Drafter::Mtp,
+                 block = head && m.o.drafter == Drafter::Block;
     size_t blockbytes = 0;
     if (block) {
         const BlockDrafter& bd = m.w.dflash;
@@ -252,6 +258,8 @@ void free_state(SessionState& st) {
     if (st.side) cudaStreamDestroy(st.side);
     if (st.fork) cudaEventDestroy(st.fork);
     if (st.join) cudaEventDestroy(st.join);
+    for (cudaEvent_t& e : st.tp_e)
+        if (e) { cudaEventDestroy(e); e = nullptr; }
     if (st.far_host) cudaFreeHost(st.far_host);
 }
 
@@ -274,6 +282,7 @@ public:
         block_ = m_.o.drafter == Drafter::Block;
         if (!init_state(m_, st_, err)) return false;
         if (m_.split && !split_session(m_, st_, err)) return false;
+        if (m_.tp && !tp_session(m_, st_, err)) return false;
         if (cudaHostAlloc((void**) &h_picks_, kWindow * sizeof(int32_t), cudaHostAllocPortable) != cudaSuccess) {
             err = "out of page-locked memory";
             return false;
@@ -660,6 +669,8 @@ public:
                                       cudaMemcpyDeviceToHost, st_.stream);
         cudaMemcpyAsync(h_picks_, st_.picks, (size_t) T * sizeof(int32_t), cudaMemcpyDeviceToHost, st_.stream);
         if (core::window_sync::host_sync(st_.stream) != cudaSuccess) return fail(m_.o.arch + ": " + cudaGetErrorString(cudaGetLastError()));
+        if (m_.tp && m_.tp->mb.hang_reported())   // the round's work is done: a timeout now means the picks are wrong
+            return fail(m_.o.arch + ": dense tp: an exchange diverged during the window; the pair's results have split");
         if (use_tree) {
             int path[kWindow];
             int32_t out_tok[kWindow];
@@ -771,8 +782,8 @@ protected:
     int64_t batch_context() const override { return m_.o.max_context; }
     model::BatchShared& batch_shared() override { return m_.batch; }
     cudaStream_t batch_stream() const override { return st_.stream; }
-    // a layer split's forward runs its two cards' graphs itself (forward_batch)
-    bool batch_captured() const override { return !m_.split; }
+    // a layer split's forward runs its two cards' graphs itself (forward_batch), and so does a tensor-parallel pair's
+    bool batch_captured() const override { return !m_.split && !m_.tp; }
     bool batch_key_per_seg() const override { return false; }
     bool batch_key_sessions() const override { return false; }
 
@@ -840,7 +851,7 @@ protected:
             if (se.drafter_)
                 cudaMemcpyAsync(se.st_.win_tok, v.reqs[i].tokens, (size_t) v.reqs[i].n_tokens * sizeof(int32_t), cudaMemcpyHostToDevice, v.stream);
         }
-        if (m_.split) return true;   // forward_batch stages both cards
+        if (m_.split || m_.tp) return true;   // forward_batch stages the pair's or the split's two cards
         std::vector<BatchSeg> segs;
         std::vector<int32_t> pos3;
         batch_pack(v, segs, pos3);
@@ -853,7 +864,7 @@ protected:
         std::vector<BatchSeg> segs;
         std::vector<int32_t> pos3;
         batch_pack(v, segs, pos3);
-        if (m_.split) return forward_batch(m_, segs.data(), v.n, v.w.tokens.data(), pos3.data(), err);
+        if (m_.split || m_.tp) return forward_batch(m_, segs.data(), v.n, v.w.tokens.data(), pos3.data(), err);
         batch_body(m_, segs.data(), v.n);
         return true;
     }
@@ -1004,6 +1015,8 @@ public:
             std::string err;
             if (!forward_chunk(m_, st_, r.tokens + at, nullptr, n, p, pos3.data(), err, r.beside)) return fail(err);
             if (cudaStreamSynchronize(st_.stream) != cudaSuccess) return fail(m_.o.arch + ": " + cudaGetErrorString(cudaGetLastError()));
+            if (m_.tp && m_.tp->mb.hang_reported())   // the chunk's rounds are done: a timeout now means the cells are wrong
+                return fail(m_.o.arch + ": dense tp: an exchange diverged during the chunk; the pair's results have split");
             at += n;
             if (r.progress) r.progress(at);
             if (at < r.n_tokens && r.stop && r.stop()) break;
@@ -1078,8 +1091,11 @@ public:
     size_t running_bytes() const override {
         size_t ng = (size_t) m_.n_gdn;
         for (const Model* c = m_.split_model; c != nullptr; c = c->split_model) ng += (size_t) c->n_gdn;
-        return kHeadBytes + ng * st_.gdn_floats * 4 + (drafter_ ? (size_t) g_.n_embd * 4 : 0) +
-               (block_ ? st_.dk.size() * 2 * block_ring_bytes() : 0);
+        uint64_t bytes = kHeadBytes + ng * st_.gdn_floats * 4 + (drafter_ ? (size_t) g_.n_embd * 4 : 0) +
+                         (block_ ? st_.dk.size() * 2 * block_ring_bytes() : 0);
+        // the tensor pair's rank 1 keeps its own card-geometry state (its layers' floats differ from the main card's)
+        if (m_.tp && st_.peer) bytes += (uint64_t) m_.tp->peer->n_gdn * st_.peer->gdn_floats * 4;
+        return bytes;
     }
 
     Result running_state(int64_t pos, bool save, core::RunningState& s) override {
@@ -1384,9 +1400,14 @@ public:
 
 private:
     // Every card after the one that holds layer 0: its model, its session, and the device that session lives on.
-    // False when the chain is longer than 8 cards.
+    // False when the chain is longer than 8 cards.  A tensor pair's rank 1 is its one later card (the pair has no
+    // split chain: its peer lives in the hand, not in split_model).
     template <class Fn>
     bool each_later_card(Fn fn) {
+        if (m_.tp) {
+            fn(*m_.tp->peer, *st_.peer.get(), m_.tp->peer_dev);
+            return true;
+        }
         Model* model = m_.split_model;
         SessionState* st = st_.peer.get();
         int dev = m_.split_dev;

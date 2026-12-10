@@ -330,6 +330,10 @@ struct SessionState {
     // and the device a second card's state lives on
     std::unique_ptr<SessionState, PeerStateDeleter> peer;
     int dev = -1;
+    // the tensor pair's prefill pull lanes: `side` (peer: st.peer->side) carries the mailbox combines while
+    // `stream` computes; these gate main->side (0-3: a publish is done) and side->main (4-7: a combine is
+    // done). Each record is paired by its wait at the same enqueue point, so the objects serve every layer.
+    cudaEvent_t tp_e[8] = {};
     // with the KV pool: the per-position caches' reserved ranges (the kc/vc/kq/mtp pointers point into them)
     core::PooledKv pooled;
 };
@@ -382,8 +386,11 @@ void chunk_start(Model& m, SessionState& st, const int32_t* tokens, const float*
                  const int32_t* bounds = nullptr);
 /// Layers [l0, l1) of the chunk in m.cs; with `taps`, the block drafter's features of its target layers in the range
 /// into cs.dacc (the first target layer's written, the later ones' added).  The last layer's rows are made in full when
-/// something reads them (`read_last`, a drafter), else only its cells.
-void chunk_layers(Model& m, SessionState& st, int T, int64_t pos, int l0, int l1, const BlockDrafter* taps, bool read_last = false);
+/// something reads them (`read_last`, a drafter), else only its cells.  `scan_l1`: the staging prefetch scans layers up
+/// to it rather than to l1 (a tensor pair's driver slices the layers but the prefetch must see the whole chunk);
+/// `first`: the row range's first residual row (a sliced chunk body reads its own rows).
+void chunk_layers(Model& m, SessionState& st, int T, int64_t pos, int l0, int l1, const BlockDrafter* taps, bool read_last = false,
+                  int scan_l1 = -1, int first = 0);
 /// The block drafter's feature projection j of the rows in cs.x into cs.dacc (j == 0 writes it, later ones add).
 void chunk_tap(Model& m, SessionState& st, int T, const BlockDrafter& taps, size_t j);
 /// After the last layer: the block drafter's context from cs.dacc, or the MTP history.
