@@ -36,10 +36,46 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
 namespace basalt::core {
+
+// ---- The BASALT_TP_WIRE wire-precision knob: parse + per-exchange routing (pure host logic) ----
+// Extracted from attach_tp / tp_exchange_add (both pair-bound) so a CPU-only test can pin them; the behavior
+// is unchanged - unset still selects the default bf16 arm, and an invalid SET value still fails loudly.  The
+// CPU cases in tp_mailbox_test are the reference these two functions must keep matching.
+
+/// The knob's parse (BASALT_TP_WIRE, read once at attach).  Unset (env_value == nullptr) selects the default
+/// bf16 arm - today's bits: wire_f32 = false, no error.  A SET value must be exactly "bf16" or "fp32";
+/// anything else - including empty-but-set - is invalid: returns false and err names the offending value (the
+/// empty case names itself), never a silent fallback to the default.
+inline bool tp_wire_parse(const char* env_value, bool& wire_f32, std::string& err) {
+    if (env_value == nullptr) {
+        wire_f32 = false;
+        return true;
+    }
+    wire_f32 = std::strcmp(env_value, "fp32") == 0;
+    if (!wire_f32 && std::strcmp(env_value, "bf16") != 0) {
+        err = "BASALT_TP_WIRE must be bf16 or fp32";
+        if (*env_value == '\0')
+            err += " (it is set but empty - unset it for the default, or set bf16/fp32)";
+        else
+            err += " (got '" + std::string(env_value) + "')";
+        return false;
+    }
+    return true;
+}
+
+/// The per-exchange wire routing: does this exchange cross on the fp32 wire?  The fp32 arm crosses when the
+/// pair's knob asked for it AND this exchange's fp32 payload (n*4 bytes) fits the slot - in capped mode (the
+/// slots stayed BF16-sized) the whole-chunk prefill exchanges stay on the BF16 wire while decode-window
+/// exchanges (about a hundred times under the bound) always cross fp32.  Both cards compute the same rule from
+/// the same slot_bytes and n (one process), so the pair's kinds agree; n_agree is the backstop.
+inline bool tp_wire_uses_f32(bool wire_f32, size_t n, size_t slot_bytes) {
+    return wire_f32 && n * 4 <= slot_bytes;
+}
 
 class TpMailbox {
 public:

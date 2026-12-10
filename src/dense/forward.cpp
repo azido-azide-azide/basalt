@@ -156,11 +156,12 @@ void prod_group(Model& m, const float* x, const void* xq, int type, std::initial
 // the raw fp32 partials when the pair's knob asked for it AND this exchange's fp32 payload (n*4 bytes) fits the
 // slot - in capped mode the whole-chunk prefill exchanges stay on the BF16 wire while decode-window exchanges
 // (about a hundred times under the bound) always cross fp32.  Both cards compute the same rule from the same
-// slot_bytes and n (one process), so the pair's kinds agree; n_agree is the backstop.
+// slot_bytes and n (one process), so the pair's kinds agree; n_agree is the backstop.  The rule is
+// core::tp_wire_uses_f32 (pure host logic, pinned by tp_mailbox_test's CPU cases).
 void tp_exchange_add(Model& m, float* part, uint16_t* base, int64_t n, cudaStream_t s) {
     const size_t slot = m.tp->epi[m.tp_rank]++ & 1;
     std::string e;
-    const bool ok = m.tp->wire_f32 && (size_t) n * 4 <= m.tp->mb.slot_bytes()
+    const bool ok = core::tp_wire_uses_f32(m.tp->wire_f32, (size_t) n, m.tp->mb.slot_bytes())
                         ? m.tp->mb.exchange_add_f32(m.tp_rank, slot, part, base, (size_t) n, s, e)
                         : m.tp->mb.exchange_add_bf16(m.tp_rank, slot, part, base, (size_t) n, s, e);
     if (!ok) {

@@ -749,13 +749,11 @@ bool attach_tp(Model& m, ModelPtr peer, int dev, int64_t chunk_tokens, std::stri
     // The wire-precision knob (read once; both cards run in this process): BASALT_TP_WIRE unset selects the
     // default bf16 (today's bits); fp32 crosses the raw fp32 partials (the wire's bytes only - the combine order
     // and the single rounding at the residual are the same). A SET value must be exactly bf16 or fp32: anything
-    // else - including empty-but-set - fails here, loudly, never a silent fallback to the default.
-    const char* wire = std::getenv("BASALT_TP_WIRE");
-    const bool wire_f32 = wire != nullptr && std::strcmp(wire, "fp32") == 0;
-    if (wire != nullptr && !wire_f32 && std::strcmp(wire, "bf16") != 0) {
-        err = m.o.arch + ": tensor pair: BASALT_TP_WIRE must be bf16 or fp32" +
-              (*wire == '\0' ? " (it is set but empty - unset it for the default, or set bf16/fp32)"
-                             : " (got '" + std::string(wire) + "')");
+    // else - including empty-but-set - fails here, loudly, never a silent fallback to the default.  The parse is
+    // core::tp_wire_parse (pure host logic, pinned by tp_mailbox_test's CPU cases).
+    bool wire_f32 = false;
+    if (!core::tp_wire_parse(std::getenv("BASALT_TP_WIRE"), wire_f32, err)) {
+        err = m.o.arch + ": tensor pair: " + err;
         return false;
     }
     // The split exchange's fp32 sibling does not exist (the overlap schedule is parked, default OFF): refuse the
