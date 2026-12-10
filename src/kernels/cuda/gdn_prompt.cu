@@ -22,9 +22,10 @@
 namespace basalt::kernels {
 namespace {
 
-constexpr int S = 128, HK = 16;
-// the value-head counts this file runs, and the qkv channels they give
-template <int HV> __host__ __device__ constexpr int conv_channels() { return 2 * HK * S + HV * S; }
+constexpr int S = 128;
+// the head-count pairs this file runs as templates: the full 16 key heads with 48 or 32 value heads, and a
+// tensor-parallel card's 8 key / 24 value slice.  Every kernel takes its pair as <HK, HV>; the qkv channels they give:
+template <int HK, int HV> __host__ __device__ constexpr int conv_channels() { return 2 * HK * S + HV * S; }
 constexpr int CK = 16;     // tokens per chunk
 constexpr int NTH = 256;   // threads of the prepare kernel
 constexpr float kLog2E = 1.4426950408889634f;
@@ -118,14 +119,14 @@ template <int G> struct PrepareShared {
 };
 
 // Block (chunk, key head): a thread per q/k channel of the head for the conv and norm.  The q/k conv, norm and Gram
-// products once per key head, then the control of each of its value heads (qh, qh + 16, ...).
-template <class In, int HV>
+// products once per key head, then the control of each of its value heads (qh, qh + HK, ...).
+template <class In, int HK, int HV>
 __global__ void __launch_bounds__(NTH, 2) gdn_prepare_kernel(const float* __restrict__ hist, const In* __restrict__ qkv,
                                                              const float* __restrict__ conv_w,
                                                              const float* __restrict__ gate,
                                                              const float* __restrict__ beta, float eps, int T,
                                                              QkChunk* __restrict__ qk_out, Control* __restrict__ ctl_out) {
-    constexpr int C = conv_channels<HV>(), G = HV / HK;
+    constexpr int C = conv_channels<HK, HV>(), G = HV / HK;
     __shared__ PrepareShared<G> sm;
     const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
     const int qh = blockIdx.x % HK, chunk = blockIdx.x / HK;
@@ -163,7 +164,7 @@ __global__ void __launch_bounds__(NTH, 2) gdn_prepare_kernel(const float* __rest
     if (tid < 32)
 #pragma unroll
         for (int j = 0; j < G; ++j) sm.control[j].pad[tid] = 0;
-    // the decays of value head qh + 16 j, lanes 16 j .. 16 j + 15
+    // the decays of value head qh + HK j, lanes 16 j .. 16 j + 15
     if (tid < CK * G) {
         const int j = tid / CK, i = tid % CK, head = qh + j * HK;
         const int live = min(32, CK * G - 32 * warp);
@@ -338,10 +339,10 @@ __device__ __forceinline__ void matrix_x(float (&acc)[4], const float* m, const 
 }
 
 // The producer only copies: the q/k and control packets and the stripe's raw value rows (zero past T).
-template <class In, int HV, int DV>
+template <class In, int HK, int HV, int DV>
 __device__ __forceinline__ void produce(ChunkShared<In, DV>& sm, const In* __restrict__ qkv, const QkChunk* __restrict__ qk,
                                         const Control* __restrict__ ctl, int head, int vstart, int chunks, int T, int lane) {
-    constexpr int C = conv_channels<HV>();
+    constexpr int C = conv_channels<HK, HV>();
     constexpr int PER_ROW = DV * (int) sizeof(In) / 16, EL = 16 / (int) sizeof(In);   // 16-byte pieces a row, values a piece
     const QkChunk* qsrc = qk + (int64_t) (head % HK) * chunks;
     const Control* csrc = ctl + (int64_t) head * chunks;
@@ -373,7 +374,7 @@ __device__ __forceinline__ float2 ld2(const __nv_bfloat16* p) { return __bfloat1
 // The consumers convolve their own values: lane (g, t) the rows g and g + 8 of its columns 2t, 2t + 1, from the rows
 // g - 3 .. g and g + 5 .. g + 8; the rows before the chunk are the previous chunk's 13 .. 15 (lanes g = 5 .. 7 keep
 // their row g + 8), or the history before the first.
-template <class In, int HV, int DV>
+template <class In, int HK, int HV, int DV>
 __device__ __forceinline__ void consume(ChunkShared<In, DV>& sm, float* __restrict__ state, const float* __restrict__ hist,
                                         const float* __restrict__ conv_w, __nv_bfloat16* __restrict__ y, int head, int vstart,
                                         int chunks, int T, int warp, int lane) {
@@ -469,7 +470,7 @@ __device__ __forceinline__ void consume(ChunkShared<In, DV>& sm, float* __restri
     }
 }
 
-template <class In, int HV, int DV>
+template <class In, int HK, int HV, int DV>
 __global__ void __launch_bounds__((DV / 8 + 1) * 32) gdn_chunk_kernel(float* __restrict__ state, const float* __restrict__ hist,
                                                                      const In* __restrict__ qkv,
                                                                      const float* __restrict__ conv_w,
@@ -491,8 +492,8 @@ __global__ void __launch_bounds__((DV / 8 + 1) * 32) gdn_chunk_kernel(float* __r
         asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
     }
     __syncthreads();
-    if (warp == NC) produce<In, HV, DV>(sm, qkv, qk, ctl, head, vstart, chunks, T, lane);
-    else consume<In, HV, DV>(sm, state, hist, conv_w, y, head, vstart, chunks, T, warp, lane);
+    if (warp == NC) produce<In, HK, HV, DV>(sm, qkv, qk, ctl, head, vstart, chunks, T, lane);
+    else consume<In, HK, HV, DV>(sm, state, hist, conv_w, y, head, vstart, chunks, T, warp, lane);
 }
 
 __device__ __forceinline__ float sigm(float x) { return 1.0f / (1.0f + __expf(-x)); }
@@ -606,9 +607,9 @@ __global__ void gdn_gates_kernel(const float* __restrict__ ab, const float* __re
     beta[i] = 1.0f / (1.0f + __expf(-ab[t * 2 * HV + HV + h]));
 }
 // the history after the chunk: its last three inputs (the older history where the chunk is shorter than 3)
-template <class In, int HV>
+template <class In, int HK, int HV>
 __global__ void gdn_conv_hist_kernel(float* __restrict__ hist, const In* __restrict__ qkv, int64_t T) {
-    constexpr int C = conv_channels<HV>();
+    constexpr int C = conv_channels<HK, HV>();
     const int c = blockIdx.x * blockDim.x + threadIdx.x;
     if (c >= C) return;
     float v[3];
@@ -652,26 +653,27 @@ int pick_stripe(int v_heads, int sms) {
 }
 
 // the shared-memory opt-in is per device (a layer split runs this on several, from different threads)
-template <class In, int HV, int DV> void launch_chunk(float* state, const float* hist, const In* qkv, const float* conv_w,
+template <class In, int HK, int HV, int DV> void launch_chunk(float* state, const float* hist, const In* qkv, const float* conv_w,
                                                       const QkChunk* qk, const Control* ctl, __nv_bfloat16* y, int T, int dev,
                                                       cudaStream_t s) {
     static std::atomic<bool> attr[64];
     if (!attr[dev].load(std::memory_order_acquire)) {
-        if (cudaFuncSetAttribute(gdn_chunk_kernel<In, HV, DV>, cudaFuncAttributeMaxDynamicSharedMemorySize,
+        if (cudaFuncSetAttribute(gdn_chunk_kernel<In, HK, HV, DV>, cudaFuncAttributeMaxDynamicSharedMemorySize,
                                  (int) sizeof(ChunkShared<In, DV>)) != cudaSuccess) {
             basalt::log::error("basalt", "gdn_recurrence: shared-memory opt-in failed");
             std::abort();
         }
         attr[dev].store(true, std::memory_order_release);
     }
-    gdn_chunk_kernel<In, HV, DV><<<HV * (S / DV), (DV / 8 + 1) * 32, sizeof(ChunkShared<In, DV>), s>>>(state, hist, qkv, conv_w,
+    gdn_chunk_kernel<In, HK, HV, DV><<<HV * (S / DV), (DV / 8 + 1) * 32, sizeof(ChunkShared<In, DV>), s>>>(state, hist, qkv, conv_w,
                                                                                                 qk, ctl, y, T);
 }
 
 }  // namespace
 
 bool gdn_prompt_supported(int state, int k_heads, int v_heads, int conv_taps) {
-    return state == S && k_heads == HK && (v_heads == 48 || v_heads == 32) && conv_taps == 4;
+    return state == S && conv_taps == 4 &&
+           ((k_heads == 16 && (v_heads == 48 || v_heads == 32)) || (k_heads == 8 && v_heads == 24));
 }
 
 template <int HV> void gates_impl(const float* ab, const float* dt, const float* ssm_a, float* gate, float* beta, int64_t T, void* stream) {
@@ -680,27 +682,28 @@ template <int HV> void gates_impl(const float* ab, const float* dt, const float*
 }
 void gdn_gates(const float* ab, const float* dt, const float* ssm_a, float* gate, float* beta, int64_t T, void* stream, int v_heads) {
     if (v_heads == 32) gates_impl<32>(ab, dt, ssm_a, gate, beta, T, stream);
+    else if (v_heads == 24) gates_impl<24>(ab, dt, ssm_a, gate, beta, T, stream);
     else gates_impl<48>(ab, dt, ssm_a, gate, beta, T, stream);
 }
 
-uint64_t gdn_work_bytes(int64_t T, int v_heads) {
+uint64_t gdn_work_bytes(int64_t T, int v_heads, int k_heads) {
     const int64_t chunks = (T + CK - 1) / CK;
-    return (uint64_t) chunks * (HK * sizeof(QkChunk) + (uint64_t) v_heads * sizeof(Control));
+    return (uint64_t) chunks * ((uint64_t) k_heads * sizeof(QkChunk) + (uint64_t) v_heads * sizeof(Control));
 }
 
 namespace {
-template <class In, int HV>
+template <class In, int HK, int HV>
 void recurrence_impl(float* state, float* history, const In* qkv, const float* conv_w, const float* gate,
                      const float* beta, const In* z, const float* gamma, float eps, void* work, __nv_bfloat16* y, uint16_t* y16,
                      int64_t T, void* stream, GdnGate act, float* yn, uint8_t* y8, float* y8_scale,
                      uint16_t* yn16 = nullptr, float* rowmax = nullptr, int8_t* yq = nullptr, float* yq_scale = nullptr) {
     if (T > 0) {
-        constexpr int C = conv_channels<HV>();
+        constexpr int C = conv_channels<HK, HV>();
         const cudaStream_t s = (cudaStream_t) stream;
         const int chunks = (int) ((T + CK - 1) / CK);
         QkChunk* qk = static_cast<QkChunk*>(work);
         Control* ctl = reinterpret_cast<Control*>(qk + (int64_t) HK * chunks);
-        gdn_prepare_kernel<In, HV><<<(unsigned) (HK * chunks), NTH, 0, s>>>(history, qkv, conv_w, gate, beta, eps, (int) T,
+        gdn_prepare_kernel<In, HK, HV><<<(unsigned) (HK * chunks), NTH, 0, s>>>(history, qkv, conv_w, gate, beta, eps, (int) T,
                                                                             qk, ctl);
         static std::atomic<int> sms[64];
         int dev = 0;
@@ -712,13 +715,13 @@ void recurrence_impl(float* state, float* history, const In* qkv, const float* c
             sms[dev].store(n, std::memory_order_relaxed);
         }
         switch (pick_stripe(HV, n)) {
-        case 8: launch_chunk<In, HV, 8>(state, history, qkv, conv_w, qk, ctl, y, (int) T, dev, s); break;
-        case 16: launch_chunk<In, HV, 16>(state, history, qkv, conv_w, qk, ctl, y, (int) T, dev, s); break;
-        case 32: launch_chunk<In, HV, 32>(state, history, qkv, conv_w, qk, ctl, y, (int) T, dev, s); break;
-        default: launch_chunk<In, HV, 64>(state, history, qkv, conv_w, qk, ctl, y, (int) T, dev, s); break;
+        case 8: launch_chunk<In, HK, HV, 8>(state, history, qkv, conv_w, qk, ctl, y, (int) T, dev, s); break;
+        case 16: launch_chunk<In, HK, HV, 16>(state, history, qkv, conv_w, qk, ctl, y, (int) T, dev, s); break;
+        case 32: launch_chunk<In, HK, HV, 32>(state, history, qkv, conv_w, qk, ctl, y, (int) T, dev, s); break;
+        default: launch_chunk<In, HK, HV, 64>(state, history, qkv, conv_w, qk, ctl, y, (int) T, dev, s); break;
         }
         // the history after the chunk, once both kernels have read the one before it
-        gdn_conv_hist_kernel<In, HV><<<C / 128, 128, 0, s>>>(history, qkv, T);
+        gdn_conv_hist_kernel<In, HK, HV><<<C / 128, 128, 0, s>>>(history, qkv, T);
         constexpr unsigned NT = kNormWarps * 32;
         if (yq)
             gdn_out_norm_token_kernel<In, NormOut::I8, HV><<<(unsigned) T, NT, 0, s>>>(
@@ -738,29 +741,46 @@ void recurrence_impl(float* state, float* history, const In* qkv, const float* c
 
 }  // namespace
 
+// The head-count pair picks the kernel instantiation: the full 16 key / 48 or 32 value heads, or a tensor-parallel
+// card's 8 key / 24 value slice.  Anything else is a caller bug (the model's geometry must pass
+// gdn_prompt_supported); it exits rather than running a wrong-width kernel.
+template <class In>
+void recurrence_by_heads(int k_heads, int v_heads, float* state, float* history, const In* qkv, const float* conv_w,
+                         const float* gate, const float* beta, const In* z, const float* gamma, float eps, void* work,
+                         __nv_bfloat16* y, uint16_t* y16, int64_t T, void* stream, GdnGate act, float* yn, uint8_t* y8,
+                         float* y8_scale, uint16_t* yn16, float* rowmax, int8_t* yq, float* yq_scale) {
+    if (k_heads == 16 && v_heads == 48)
+        recurrence_impl<In, 16, 48>(state, history, qkv, conv_w, gate, beta, z, gamma, eps, work, y, y16, T, stream, act, yn, y8,
+                                    y8_scale, yn16, rowmax, yq, yq_scale);
+    else if (k_heads == 16 && v_heads == 32)
+        recurrence_impl<In, 16, 32>(state, history, qkv, conv_w, gate, beta, z, gamma, eps, work, y, y16, T, stream, act, yn, y8,
+                                    y8_scale, yn16, rowmax, yq, yq_scale);
+    else if (k_heads == 8 && v_heads == 24)
+        recurrence_impl<In, 8, 24>(state, history, qkv, conv_w, gate, beta, z, gamma, eps, work, y, y16, T, stream, act, yn, y8,
+                                   y8_scale, yn16, rowmax, yq, yq_scale);
+    else {
+        basalt::log::error("basalt", "gdn_recurrence: %d key / %d value heads is not a geometry these kernels run", k_heads,
+                        v_heads);
+        std::exit(1);
+    }
+}
+
 void gdn_recurrence(float* state, float* history, const float* qkv, const float* conv_w, const float* gate,
                     const float* beta, const float* z, const float* gamma, float eps, void* work, void* y, uint16_t* y16,
                     int64_t T, void* stream, GdnGate act, float* yn, uint8_t* y8, float* y8_scale, int v_heads, int8_t* yq,
-                    float* yq_scale) {
-    if (v_heads == 32)
-        recurrence_impl<float, 32>(state, history, qkv, conv_w, gate, beta, z, gamma, eps, work, static_cast<__nv_bfloat16*>(y), y16, T, stream, act, yn, y8,
-                                   y8_scale, nullptr, nullptr, yq, yq_scale);
-    else
-        recurrence_impl<float, 48>(state, history, qkv, conv_w, gate, beta, z, gamma, eps, work, static_cast<__nv_bfloat16*>(y), y16, T, stream, act, yn, y8,
-                                   y8_scale, nullptr, nullptr, yq, yq_scale);
+                    float* yq_scale, int k_heads) {
+    recurrence_by_heads<float>(k_heads, v_heads, state, history, qkv, conv_w, gate, beta, z, gamma, eps, work,
+                               static_cast<__nv_bfloat16*>(y), y16, T, stream, act, yn, y8, y8_scale, nullptr, nullptr, yq,
+                               yq_scale);
 }
 void gdn_recurrence_bf16(float* state, float* history, const uint16_t* qkv, const float* conv_w, const float* gate,
                          const float* beta, const uint16_t* z, const float* gamma, float eps, void* work, void* y, int64_t T,
                          void* stream, GdnGate act, uint8_t* y8, float* y8_scale, uint16_t* yn16, float* rowmax, int v_heads,
-                         int8_t* yq, float* yq_scale) {
-    const auto* qb = reinterpret_cast<const __nv_bfloat16*>(qkv);
-    const auto* zb = reinterpret_cast<const __nv_bfloat16*>(z);
-    if (v_heads == 32)
-        recurrence_impl<__nv_bfloat16, 32>(state, history, qb, conv_w, gate, beta, zb, gamma, eps, work, static_cast<__nv_bfloat16*>(y), nullptr, T, stream, act,
-                                           nullptr, y8, y8_scale, yn16, rowmax, yq, yq_scale);
-    else
-        recurrence_impl<__nv_bfloat16, 48>(state, history, qb, conv_w, gate, beta, zb, gamma, eps, work, static_cast<__nv_bfloat16*>(y), nullptr, T, stream, act,
-                                           nullptr, y8, y8_scale, yn16, rowmax, yq, yq_scale);
+                         int8_t* yq, float* yq_scale, int k_heads) {
+    recurrence_by_heads<__nv_bfloat16>(
+        k_heads, v_heads, state, history, reinterpret_cast<const __nv_bfloat16*>(qkv), conv_w, gate, beta,
+        reinterpret_cast<const __nv_bfloat16*>(z), gamma, eps, work, static_cast<__nv_bfloat16*>(y), nullptr, T, stream, act,
+        nullptr, y8, y8_scale, yn16, rowmax, yq, yq_scale);
 }
 
 void gdn_prompt_warm() {
