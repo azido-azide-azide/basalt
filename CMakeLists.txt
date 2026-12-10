@@ -567,6 +567,12 @@ if(BUILD_TESTING)
   target_include_directories(qwen35_split_plan_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(qwen35_split_plan_test PRIVATE warnings)
   basalt_cpu_test(NAME qwen35_split_plan_test COMMAND qwen35_split_plan_test)
+  # the tensor pair's load: both cards' slices of every layer tensor cover the pack once, the pair builds and pairs,
+  # and each card's bytes match the tensor table (27B pack and two FREE GPUs; skipped without)
+  add_executable(qwen35_tp_shard_load_test tests/models/qwen35/tp_shard_load_test.cpp)
+  target_link_libraries(qwen35_tp_shard_load_test PRIVATE model_qwen35 ${_gpu_runtime_target})
+  basalt_gpu_test(NAME qwen35_tp_shard_load_test COMMAND qwen35_tp_shard_load_test)
+  set_tests_properties(qwen35_tp_shard_load_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 2400)
 endif()
 endif()
 
