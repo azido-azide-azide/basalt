@@ -278,6 +278,28 @@ def request_err(err: str, shown: str | None = None) -> ValueError:
     return (ValueError if message.startswith(REQUEST_ERRS) else EngineError)(message if shown is None else shown)
 
 
+_ENGINE_VERSIONS: dict[str, str | None] = {}   # binary path -> the version it prints; asked once per binary, not per model
+
+
+def engine_version_of(engine_bin: str) -> str | None:
+    """The version the engine binary prints itself (`--version`: it starts no engine and touches no GPU); None when the
+    binary cannot be run or prints none. A build's own word, so a server shows its version before any model loads -- a
+    release's BUILD.json still wins when there is one, and a running engine's INFO line supersedes both at READY. The
+    print is near-instant, so the timeout only bounds a binary that would hang here; the answer is cached per binary."""
+    key = os.path.realpath(engine_bin)
+    if key not in _ENGINE_VERSIONS:
+        version = None
+        try:
+            run = subprocess.run([engine_bin, "--version"], capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace", timeout=5, stdin=subprocess.DEVNULL)
+            if run.returncode == 0:
+                version = run.stdout.strip() or None
+        except (OSError, subprocess.SubprocessError):
+            pass
+        _ENGINE_VERSIONS[key] = version
+    return _ENGINE_VERSIONS[key]
+
+
 class ProcessEngine:
     """The resident engine process. Per-request sampling goes as `k=v` keys between max_new and the ids;
     an absent or zero temperature is greedy and not forwarded."""
@@ -400,6 +422,8 @@ class ProcessEngine:
             self.info["version"] = json.loads((Path(engine_bin).parent / "BUILD.json").read_text()).get("version")
         except (OSError, ValueError):
             self.info["version"] = None
+        if not self.info["version"]:    # no BUILD.json (a dev build): the binary's own --version, so the version shows
+            self.info["version"] = engine_version_of(engine_bin)   # before any model loads, not only from READY on
         if lazy:
             return
         self.unloaded = False            # `ended` stays True until READY
