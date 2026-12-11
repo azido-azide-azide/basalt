@@ -290,6 +290,102 @@ class Exl3Test(unittest.TestCase):
             with self.assertRaises(X.Exl3Error):
                 X.hadamard(bad)
 
+    def test_tile_states_bit_exact_all_k2_and_chunk_boundaries(self):
+        rng = np.random.default_rng(10)
+        chunk = X._TILE_CHUNK
+        boundary_counts = sorted({0, 1, chunk - 1, chunk, chunk + 1, 2047, 2048, 2049})
+        for k2 in X.K2_VALID:
+            words = 8 * k2
+            counts = boundary_counts if k2 in (2, 7, 8, 16) else (0, 1, chunk - 1, chunk, chunk + 1)
+            for n in counts:
+                tiles = rng.integers(0, 65536, size=(n, words), dtype=np.uint16)
+                got = X.tile_states(tiles)
+                want = ref_tile_states(tiles)
+                self.assertEqual(got.dtype, np.uint16)
+                self.assertEqual(got.shape, (n, 256))
+                self.assertTrue(np.array_equal(got, want), f"k2={k2}, n={n}")
+            # int16, 1D, 3D, and non-contiguous inputs
+            tiles_i16 = rng.integers(-32768, 32768, size=(5, words), dtype=np.int16)
+            self.assertTrue(np.array_equal(X.tile_states(tiles_i16), ref_tile_states(tiles_i16)), f"i16 k2={k2}")
+            self.assertTrue(np.array_equal(X.tile_states(tiles_i16[0]), ref_tile_states(tiles_i16[0])), f"1d k2={k2}")
+            self.assertTrue(
+                np.array_equal(X.tile_states(tiles_i16[::2]), ref_tile_states(tiles_i16[::2])), f"strided k2={k2}"
+            )
+            tr3 = rng.integers(0, 65536, size=(2, 3, words), dtype=np.uint16)
+            self.assertTrue(np.array_equal(X.tile_states(tr3), ref_tile_states(tr3)), f"3d k2={k2}")
+
+    def test_reconstruct_bit_exact_all_k2_and_shapes(self):
+        rng = np.random.default_rng(11)
+        for k2 in X.K2_VALID:
+            words = 8 * k2
+            for kt, nt in ((0, 0), (0, 4), (4, 0), (1, 1), (3, 7), (7, 3)):
+                tr = rng.integers(-32768, 32768, size=(kt, nt, words), dtype=np.int16)
+                got = X.reconstruct(tr)
+                want = ref_reconstruct(tr)
+                self.assertEqual(got.dtype, np.float16)
+                self.assertEqual(got.shape, (kt * 16, nt * 16))
+                self.assertTrue(np.array_equal(got, want), f"k2={k2}, shape={(kt, nt)}")
+            # non-contiguous slice
+            tr_nc = rng.integers(0, 65536, size=(4, 6, words), dtype=np.uint16)[:, ::2, :]
+            self.assertTrue(np.array_equal(X.reconstruct(tr_nc), ref_reconstruct(tr_nc)), f"strided k2={k2}")
+
+        # chunk-boundary shapes covering both nt <= _TILE_CHUNK and nt > _TILE_CHUNK
+        chunk = X._TILE_CHUNK
+        boundary_shapes = (
+            (1, chunk - 1),
+            (1, chunk),
+            (1, chunk + 1),
+            (2, chunk + 1),
+            (chunk + 1, 2),
+            (1, 2047),
+            (1, 2048),
+            (1, 2049),
+            (2047, 1),
+            (2048, 1),
+            (2049, 1),
+            (17, 121),
+        )
+        for k2 in (4, 7, 8):
+            words = 8 * k2
+            for kt, nt in boundary_shapes:
+                tr = rng.integers(0, 65536, size=(kt, nt, words), dtype=np.uint16)
+                got = X.reconstruct(tr)
+                want = ref_reconstruct(tr)
+                self.assertEqual(got.dtype, np.float16)
+                self.assertEqual(got.shape, (kt * 16, nt * 16))
+                self.assertTrue(np.array_equal(got, want), f"k2={k2}, shape={(kt, nt)}")
+
+        with self.assertRaises(X.Exl3Error):
+            X.reconstruct(np.zeros((4, 32), np.uint16))
+        with self.assertRaises(X.Exl3Error):
+            X.reconstruct(np.zeros((0, 4, 12), np.uint16))
+
+    def test_weight_bit_exact_all_k2(self):
+        rng = np.random.default_rng(12)
+        for k2 in X.K2_VALID:
+            words = 8 * k2
+            for kt, nt in ((8, 16), (16, 8)):
+                tr = rng.integers(-32768, 32768, size=(kt, nt, words), dtype=np.int16)
+                suh = (rng.standard_normal(kt * 16) * 0.05).astype(np.float16)
+                svh = (rng.standard_normal(nt * 16) * 0.5).astype(np.float16)
+                got = X.weight(tr, suh, svh)
+                want = ref_weight(tr, suh, svh)
+                self.assertEqual(got.dtype, np.float64)
+                self.assertTrue(np.array_equal(got, want), f"k2={k2}, shape={(kt, nt)}")
+
+    def test_hadamard_cached_and_read_only(self):
+        for n in (1, 2, X.HAD, X.RING):
+            h = X.hadamard(n)
+            self.assertTrue(np.array_equal(h, ref_hadamard(n)), f"n={n}")
+            self.assertFalse(h.flags.writeable, f"n={n}")
+            with self.assertRaises(ValueError):
+                h[0, 0] = 0.0
+        self.assertIs(X.hadamard(), X.hadamard())
+        self.assertIs(X.hadamard(X.RING), X.hadamard(X.RING))
+        for bad in (0, -4, 3, 129):
+            with self.assertRaises(X.Exl3Error):
+                X.hadamard(bad)
+
 
 if __name__ == "__main__":
     unittest.main()
