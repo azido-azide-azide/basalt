@@ -393,5 +393,5 @@ def hardware_view(now: dict, static: dict, info: dict, cards: dict, l3: list[lis
     if isinstance(cached, int) and isinstance(used, int):
         experts = min(used, int(info.get("ram_experts_mib") or 0) << 20)
         hw["ram_parts"] = {"experts": experts, "page_cache": cached, "kernel": kern,
-                           "apps": used - experts - (kern or 0)}
+                           "apps": used - experts - (kern or 0), "other": used - experts}
     return hw
