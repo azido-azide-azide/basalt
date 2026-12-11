@@ -431,7 +431,7 @@ class LogStreamAndLevels(unittest.TestCase):
     def test_css_matches_server_log_levels(self):
         self.assertIn(f"#log .{ERR} span, #log .{ERR} u", APP_CSS)
         self.assertIn(f"#log.warnonly > div:not(.{WARN}):not(.{ERR}):not(.empty)", APP_CSS)
-        # this fork's rule puts :not(.empty) first and carries :not(.err)/:not(.warn) after it (11-25 pass);
+        # the order puts :not(.empty) first and carries :not(.err)/:not(.warn) after it;
         # same meaning as upstream's :not(.warn):not(.err):not(.empty), different order
         self.assertIn(f"#log > div:last-child:not(.empty):not(.{ERR}):not(.{WARN}) span", APP_CSS)
         self.assertIn(f'.ticker[data-lvl="{ERR}"] span', APP_CSS)
@@ -685,7 +685,7 @@ process.stdout.write(JSON.stringify(ctx.out));
         self.assertIn("<b>-</b>", o["hwHtml"])
         self.assertIn("<span>CCD 2</span>", o["hwHtml"])
         self.assertIn("<b>0%</b>", o["hwHtml"])
-        # the fork's bar: kernel sample absent here, so its bytes sit in the lump named "Other"
-        self.assertEqual(re.findall(r'title="([^"]+ [\d.]+ GiB)"', o["hwHtml"]),
-                         ["Experts 20.0 GiB", "Page cache 16.0 GiB", "Other 40.0 GiB", "Free 0.0 GiB"] * 2)
+        # a full-term bar titles each segment twice: its swatch and the label row under it
+        self.assertEqual(list(dict.fromkeys(re.findall(r'title="([^"]+ [\d.]+ GiB)"', o["hwHtml"]))),
+                         ["Experts 20.0 GiB", "Other 40.0 GiB", "Available 4.0 GiB"])
         self.assertIn("<dt>Page cache</dt><dd>16.0", o["hwHtml"])
