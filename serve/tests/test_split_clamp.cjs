@@ -63,6 +63,7 @@ const ctx = {
       return getEl(sel);
     },
     createElement: makeEl, addEventListener() {}, hidden: false,
+    querySelectorAll: () => [],   // fitStrips() scans the rate strips; the test asserts the clamp, not the strips
   },
   localStorage: { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) },
   sessionStorage: { getItem: () => null, setItem() {} },
@@ -74,6 +75,10 @@ const ctx = {
   matchMedia: () => ({ matches: false, addEventListener() {} }),
   requestAnimationFrame() {}, setTimeout() { return 1; }, clearTimeout() {},
   performance: { now: () => 0 }, devicePixelRatio: 1,
+  // the shell era: app.js reads its strings from the dictionary and its streams from topbar.js,
+  // neither of which this shim loads; the test asserts the clamp, not the text or the transport
+  BTI18N: { t: (k, p) => k, num: v => String(v) },
+  stream: () => () => {},
   console,
   get innerHeight() { return VIEW.h; },
   addEventListener(t, fn) { (winListeners[t] = winListeners[t] || []).push(fn); },
