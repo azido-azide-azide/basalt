@@ -78,7 +78,7 @@ class Http(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(set(m), {"engine", "live", "requests", "best", "p85", "rates", "totals", "conversation", "experts_map", "hardware", "hardware_static",
                                  "history", "gaps", "models", "swap", "started"})
-        self.assertEqual(set(m["rates"]), {"decode", "prefill"})   # per-request rate series (Leon 11-25)
+        self.assertEqual(set(m["rates"]), {"decode", "prefill"})   # per-request rate series
         self.assertEqual(m["started"], int(self.svc.started_at))
         self.assertEqual(m["best"], {})
         self.assertEqual((m["engine"]["model"], m["engine"]["max_context"]), (self.svc.model, 16384))
