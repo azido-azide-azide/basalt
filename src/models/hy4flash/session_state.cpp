@@ -83,7 +83,9 @@ bool Session::expert_map(int64_t& total, std::vector<uint8_t>& homes, std::vecto
 std::string Session::info_words() const {
     const std::string kv = m_.cache_fp8() ? "kv=fp8" : "kv=fp16";   // what a community row records
     const std::string words = core::tier_info_words(tiers(), kv);
-    return words.empty() ? kv + " " + program::spill_words({}) : words;   // no tier: every expert is on the card, none read from the file
+    // the n-gram table's RAM staging (--ple-io ram); 0 when it lives on the SSD
+    const std::string ngram = " ram_ngram_mib=" + std::to_string(m_.engram_ram_bytes() >> 20);
+    return words.empty() ? kv + " " + program::spill_words({}) + ngram : words + ngram;   // no tier: every expert is on the card, none read from the file
 }
 
 // SLEEP / WAKE: the tiers' card slots go back to each card (every expert keeps its RAM copy and its slot is remembered), and

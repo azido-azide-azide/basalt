@@ -64,6 +64,8 @@ public:
                        std::vector<std::unique_ptr<model::ModelSession>>& sessions) override;
     /// The expert tier, its experts landed: pinned, its copies seeded and grown.
     model::Result attach(const model::LoadRequest& req, std::vector<std::unique_ptr<model::ModelSession>>& sessions) override;
+    /// The n-gram table's bytes when staged in RAM (--ple-io ram); 0 when the table lives on the SSD.
+    uint64_t engram_ram_bytes() const { return engram_ram_.bytes(); }
     /// The start's reads while it plans (null after): what the sessions' shared parts (the tier, the drafter) queue into.
     core::LoadPlan* planning() const { return planning_; }
 

@@ -57,6 +57,8 @@ public:
     model::Result attach(const model::LoadRequest& req, std::vector<std::unique_ptr<model::ModelSession>>& sessions) override;
     const model::ModelDesc& desc() const override { return desc_; }
     int64_t context() const override { return ctx_; }
+    /// The n-gram table's bytes when staged in RAM (--ple-io ram); 0 when the table lives on the SSD.
+    uint64_t engram_ram_bytes() const { return engram_ram_.bytes(); }
     /// The second cards are the expert tier's (model/peer_hooks.hpp).
     model::PeerHooks* peer() const override;
     /// What each card holds of a split, for the start line (model/multi_gpu.hpp gpu_parts_line).
