@@ -344,6 +344,8 @@ window.BASALT_LOCALES.zh = {
   "hardware.weightsShort": "权重",
   "hardware.kernel": "内核",
   "hardware.kernelShort": "内核",
+  "hardware.ngram": "N-元语法表",
+  "hardware.ngramShort": "N-元语法",
   "hardware.appsShort": "应用",
   "hardware.processes": "进程",
   "hardware.cudaContext": "CUDA 上下文",
