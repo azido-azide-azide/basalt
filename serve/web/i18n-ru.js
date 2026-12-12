@@ -116,7 +116,6 @@ window.BASALT_LOCALES.ru = {
   "hardware.ramBandwidth": "Пропускная ОЗУ",
   "hardware.expertsInVram": "Эксперты в VRAM",
   "hardware.expertsHeldInVram": "Эксперты, удержанные в VRAM-слотах",
-  "hardware.uptime": "Аптайм",
   "hardware.driver": "Драйвер",
   "ui.loaded": "Загружена",
   "ui.load": "Загрузить",
