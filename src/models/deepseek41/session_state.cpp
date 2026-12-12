@@ -96,7 +96,9 @@ std::string Session::info_words() const {
     // the caches grow with the conversation: a whole context's bytes beyond what the load reported
     const std::string room = m_.context_room() > 0
         ? " " + core::kv_room_word(core::LoadProgress::cuda(0), m_.context_room(), m_.context()) : std::string();
-    return (words.empty() ? kv : words) + room;
+    // the n-gram table's RAM staging (--ple-io ram); 0 when it lives on the SSD
+    const std::string ngram = " ram_ngram_mib=" + std::to_string(m_.engram_ram_bytes() >> 20);
+    return (words.empty() ? kv : words) + room + ngram;
 }
 
 size_t Session::cells_bytes(int64_t positions) const {
