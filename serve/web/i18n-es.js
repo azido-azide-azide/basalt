@@ -348,7 +348,7 @@ window.BASALT_LOCALES.es = {
   "hardware.ngramShort": "N-gramas",
   "hardware.appsShort": "Apps",
   "hardware.processes": "Procesos",
-  "hardware.cudaContext": "Contexto de CUDA",
+  "hardware.cudaContext": "CUDA",
   "hardware.ctxShort": "Ctx",
   "hardware.inUse": "En uso",
   "hero.bestDecodeTitle": "Mejor {rate} tok/s ({id}, {tokens} tokens, {time})",

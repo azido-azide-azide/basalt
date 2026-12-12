@@ -345,7 +345,7 @@ window.BASALT_LOCALES.ru = {
   "hardware.ngramShort": "N-грамм",
   "hardware.appsShort": "Прил",
   "hardware.processes": "Процессы",
-  "hardware.cudaContext": "Контекст CUDA",
+  "hardware.cudaContext": "CUDA",
   "hardware.ctxShort": "Ctx",
   "hardware.inUse": "Используется",
   "hero.bestDecodeTitle": "Лучший {rate} ток/с ({id}, {tokens} токенов, {time})",
