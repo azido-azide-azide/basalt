@@ -348,7 +348,7 @@ window.BASALT_LOCALES.zh = {
   "hardware.ngramShort": "N-元语法",
   "hardware.appsShort": "应用",
   "hardware.processes": "进程",
-  "hardware.cudaContext": "CUDA 上下文",
+  "hardware.cudaContext": "CUDA",
   "hardware.ctxShort": "Ctx",
   "hardware.inUse": "使用中",
   "hero.bestDecodeTitle": "最佳 {rate} tok/s（{id}，{tokens} token，{time}）",
