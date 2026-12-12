@@ -77,9 +77,12 @@ function sbChart(a, lo, hi, accent, limit, key) {
     + segs.map(p => area(p, `url(#${id})`) + poly(p, `stroke="${accent ? "var(--accent)" : "var(--fg-2)"}" stroke-width="1.5"`)).join("")
     + `</svg></div>`;
 }
-function spark2(a, b, max) {   // two series on one axis: rx filled in the accent, tx in grey
+function spark2(a, b, max, key) {   // two series on one axis: rx filled in the accent, tx in grey
   const y = v => 100 - Math.min(v, max) / max * 96 - 2;
-  return `<div class="spark"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}`
+  // with a key the pair joins the hover overlay like every other hardware chart: both series ride one
+  // entry and the detail formats them the way the row's value cell does
+  if (key) hwSeries.set(key, { a, b, yf: y, unit: "", fmt: (v, w) => `${mb(v)} / ${mb(w)}` });
+  return `<div class="spark"${key ? ` data-hw="${key}"` : ""}><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}`
     + lines(a, y).map(p => area(p, "rgba(255,122,61,.10)") + poly(p, `stroke="var(--accent)" stroke-width="1.4"`)).join("")
     + lines(b, y).map(p => poly(p, `stroke="var(--fg-2)" stroke-width="1.4"`)).join("")
     + `</svg></div>`;
@@ -130,7 +133,7 @@ function hoverChart(el, a, yf) {
     g.classList.toggle("flip", x > 60);
     g.classList.toggle("off", v == null);
     g.children[1].style.top = v == null ? "" : `${el._yf ? el._yf(v) : 100 - 3 - Math.min(v, max) / max * 90}%`;
-    const rate = el._unit ? fmt(v, el._dec || 0) + el._unit : fmt(v);
+    const rate = el._fmt ? el._fmt(v, el._b ? el._b[i] : null) : el._unit ? fmt(v, el._dec || 0) + el._unit : fmt(v);
     const label = v == null ? BTI18N.t('ui.hoverIdle', { ago }) : ago ? BTI18N.t(el._unit ? 'ui.valAgo' : 'ui.rateAgo', { rate, ago }) : BTI18N.t(el._unit ? 'ui.valNow' : 'ui.rateNow', { rate });
     if (el._pin && el._noteInto) {
       text(g.children[2], "");
@@ -967,7 +970,7 @@ function bindHw() {
   $("#p-hw").querySelectorAll(".sb-ch[data-hw], .spark[data-hw]").forEach(el => {
     const key = el.dataset.hw, S = hwSeries.get(key);
     if (!S || S.a.length < 2) return;
-    el._unit = S.unit || ""; el._dec = S.dec || 0;
+    el._unit = S.unit || ""; el._dec = S.dec || 0; el._b = S.b || null; el._fmt = S.fmt || null;
     el.dataset.pin = "1";   // the detail sits in the chart's corner, not at the pointer
     const row = el.closest(".srow");   // the disk row: the hovered speed takes the momentary value's place
     // the value cell is the row's direct <b>; the hover overlay's dot is a <b> too, deeper in the row
@@ -1255,7 +1258,7 @@ function gpuRich(g, h, name, cls) {
   return `<div class="gpu ${cls}"><div class="ghc"><div class="gh"><span class="gn">${esc(name)}</span><span class="gm">${gpuMeta(g)}</span></div>`
     + `<div class="gch3">${sbLoad(tail(h.util), g.util, undefined, g.index + ":util")}${sbPower(tail(h.power), g.power, g.power_limit, g.index + ":power")}${sbTemp(tail(h.temp), g.temp, g.index + ":temp")}</div></div>`
     + `<section class="vb"><h4>${esc(BTI18N.t('hardware.vram'))} <span>${gib(g.mem_used)} / ${gib(g.mem_total)} GiB</span></h4>${vramSplit(g, prevVb ? prevVb.clientWidth : (cls === "one" ? 960 : 455))}</section>`
-    + `<div class="srow"><span title="${esc(BTI18N.t('hardware.trafficIn'))} / ${esc(BTI18N.t('hardware.trafficOut'))}">${esc(BTI18N.t('hardware.pcie'))}</span><div class="dsk">${spark2(tail(h.pcie_rx_mb), tail(h.pcie_tx_mb), nice(Math.max(40, ...tail(h.pcie_rx_mb).filter(num), ...tail(h.pcie_tx_mb).filter(num))))}</div><b>${mb(g.pcie_rx_mb)} / ${mb(g.pcie_tx_mb)}</b></div>`
+    + `<div class="srow"><span title="${esc(BTI18N.t('hardware.trafficIn'))} / ${esc(BTI18N.t('hardware.trafficOut'))}">${esc(BTI18N.t('hardware.pcie'))}</span><div class="dsk">${spark2(tail(h.pcie_rx_mb), tail(h.pcie_tx_mb), nice(Math.max(40, ...tail(h.pcie_rx_mb).filter(num), ...tail(h.pcie_tx_mb).filter(num))), g.index + ":pcie")}</div><b>${mb(g.pcie_rx_mb)} / ${mb(g.pcie_tx_mb)}</b></div>`
     + `${gpuDetail(g)}</div>`;
 }
 function gpuFoot(g) {
