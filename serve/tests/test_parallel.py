@@ -436,6 +436,38 @@ class ParallelCase(unittest.TestCase):
 
 
 class ParallelService(ParallelCase):
+    def slots_of(self, session):
+        """The slots the engine has bound to `session`."""
+        return {b for b, o in self.engine.slot_owner.items() if o == session}
+
+    def chat_messages(self, messages, headers=None, max_tokens=64):
+        """A chat completion with a full history, as a client resends it on every turn."""
+        body = {"model": "basalt", "messages": messages, "max_tokens": max_tokens, "reasoning_effort": "none"}
+        req = urllib.request.Request(self.base + "/v1/chat/completions", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", **(headers or {})})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read().decode())
+
+    def test_a_resend_that_repeats_a_held_prompt_keeps_its_slot(self):
+        """A request the engine still holds whole - the client sent the same turn twice - keeps the slot holding it:
+        the prompt matches no slot's conversation as a START (the slot holds more than the prompt asks), and giving it
+        another slot would re-read from scratch and give the session a second slot for one conversation."""
+        self.start(3, slot0_solo=True, solo_any=True, fullcover=True)
+        msgs = [{"role": "user", "content": "the same question " * 6},
+                {"role": "assistant", "content": "ok, done."},
+                {"role": "user", "content": "and again"}]
+        self.chat_messages(msgs)
+        keys = {o for o in self.engine.slot_owner.values() if o.startswith("chat:")}
+        self.assertEqual(len(keys), 1, keys)                 # the history names a session without a header
+        key = next(iter(keys))
+        slot = next(iter(self.slots_of(key)))
+        self.chat_messages(msgs)                             # the identical resend
+        self.assertEqual(self.slots_of(key), {slot})
+        lines = self.log.read_text().splitlines()
+        slots = [int(l.split()[1]) for l in lines if l.startswith("SGEN ")]
+        self.assertEqual(len(slots), 2, lines)               # both turns ran solo in a slot
+        self.assertEqual(set(slots), {slot}, lines)          # and the second stayed where the K/V sits
+
     def test_the_engine_tokenizes_the_text_once_and_the_prompt_is_freed(self):
         self.start(2)
         self.assertEqual(self.chat("hello")["choices"][0]["message"]["content"], "ok, done.")
