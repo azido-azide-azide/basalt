@@ -102,6 +102,7 @@ window.BASALT_LOCALES.es = {
   "hardware.memoryClock": "Reloj memoria",
   "hardware.pcieLink": "Enlace PCIe",
   "hardware.measuredHostToDevice": "Ancho de banda medido de host a dispositivo",
+  "hardware.pcie": "PCIe",
   "hardware.trafficIn": "Tráfico entrada",
   "hardware.trafficOut": "Tráfico salida",
   "hardware.expertsHeld": "Expertos en VRAM",
