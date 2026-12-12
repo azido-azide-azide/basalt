@@ -536,3 +536,130 @@ bool FileExpertSource::pin_cache_complement(
     return finish_complement(loader.unbuffered(), err);
 }
 
+const uint8_t* FileExpertSource::host_at(uint64_t off, uint64_t bytes) const {
+    if (off < complement_bytes_)
+        return complement_host_ != nullptr && bytes <= complement_bytes_ - off ? complement_host_ + (size_t) off : nullptr;
+    const uint64_t o2 = off - complement_bytes_;
+    if (off >= homes_start() && !homes_.empty()) {
+        const int r = detail::home_region_find(homes_, off, bytes);
+        return r < 0 ? nullptr : (const uint8_t*) homes_[(size_t) r].arena + (size_t) (off - homes_[(size_t) r].base);
+    }
+    return top_arena_ != nullptr && o2 <= top_bytes_ && bytes <= top_bytes_ - o2 ? (const uint8_t*) top_arena_ + (size_t) o2
+                                                                                 : nullptr;
+}
+
+const uint8_t* FileExpertSource::blob(int64_t layer, int64_t expert) {
+    if (base_ == nullptr || layer < 0 || expert < 0 || layer >= n_layers_ || expert >= n_expert_) return nullptr;
+    const size_t index = (size_t) layer * (size_t) n_expert_ + (size_t) expert;
+    const uint64_t bytes = blob_bytes_at(layer, expert);
+    const uint8_t* result = nullptr;
+    bool from_files = true;
+    if (complement_ready_) {
+        result = complement_offsets_[index] != kNoComplement
+                     ? host_at(complement_offsets_[index], bytes) : nullptr;
+        if (result != nullptr) {
+            ram_reads_.fetch_add(1, std::memory_order_relaxed);
+            from_files = false;
+        } else if (!override_.empty() && override_[index] != nullptr) {
+            result = override_[index];
+            from_files = false;
+        }
+    }
+    if (from_files) {
+        result = mapped_blob(layer, expert);
+        if (result != nullptr)
+            file_read_bytes_.fetch_add(bytes, std::memory_order_relaxed);
+        if (complement_ready_ && result != nullptr) file_reads_.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (result != nullptr) ++reads_;
+    return result;
+}
+
+const uint8_t* FileExpertSource::resident_blob(int64_t layer, int64_t expert) const {
+    if (!complement_ready_ || layer < 0 || expert < 0 || layer >= n_layers_ || expert >= n_expert_) return nullptr;
+    const size_t index = (size_t) layer * (size_t) n_expert_ + (size_t) expert;
+    if (complement_offsets_[index] != kNoComplement)
+        return host_at(complement_offsets_[index], blob_bytes_at(layer, expert));
+    return !override_.empty() ? override_[index] : nullptr;
+}
+
+// A helper thread issues the read-ahead so the caller never waits on the kernel.  The queue is bounded; a request
+// that does not fit is dropped (the pages are then read on first touch, as without the advice).
+struct FileExpertSource::AdviseWorker {
+    explicit AdviseWorker(const FileExpertSource* s) : src(s), th([this] { run(); }) {}
+    ~AdviseWorker() {
+        { std::lock_guard<std::mutex> g(mu); stop = true; }
+        cv.notify_one();
+        th.join();
+    }
+    void run() {
+        std::vector<std::pair<int32_t, int32_t>> batch;
+        for (;;) {
+            {
+                std::unique_lock<std::mutex> g(mu);
+                cv.wait(g, [this] { return stop || !q.empty(); });
+                if (q.empty()) return;
+                batch.swap(q);
+            }
+            (void) src->advise_pairs(batch.data(), (int64_t) batch.size());
+            batch.clear();
+        }
+    }
+    static constexpr size_t kMaxQueued = 512;
+    const FileExpertSource* src;
+    std::mutex mu;
+    std::condition_variable cv;
+    std::vector<std::pair<int32_t, int32_t>> q;
+    bool stop = false;
+    std::thread th;
+};
+
+void FileExpertSource::advise_cpu(int64_t layer, const int32_t* ids, int64_t n) const {
+    if (base_ == nullptr || ids == nullptr || n <= 0 || !basalt::platform::read_ahead_enabled()) return;
+    std::call_once(advise_once_, [this] { advise_worker_.reset(new AdviseWorker(this)); });
+    AdviseWorker& w = *advise_worker_;
+    {
+        std::lock_guard<std::mutex> g(w.mu);
+        if (w.q.size() + (size_t) n > AdviseWorker::kMaxQueued) return;
+        for (int64_t i = 0; i < n; ++i) w.q.emplace_back((int32_t) layer, ids[i]);
+    }
+    w.cv.notify_one();
+}
+
+bool FileExpertSource::pinned(int64_t layer, int64_t expert) const {
+    if (!complement_ready_ || layer < 0 || expert < 0 || layer >= n_layers_ || expert >= n_expert_) return false;
+    const size_t index = (size_t) layer * (size_t) n_expert_ + (size_t) expert;
+    if (index >= complement_offsets_.size() || complement_offsets_[index] == kNoComplement) return false;
+    const uint64_t bytes = blob_bytes_at(layer, expert);
+    if (complement_offsets_[index] >= homes_start()) {
+        const int r = detail::home_region_find(homes_, complement_offsets_[index], bytes);
+        return r >= 0 && homes_[(size_t) r].pinned;
+    }
+    if (complement_offsets_[index] >= complement_bytes_) return top_pinned_;
+    if (!complement_pinned_ || complement_host_ == nullptr) return false;
+    // a partial pin (CS-T): only the registered prefix
+    return !complement_partial_ ||
+           complement_offsets_[index] + bytes <= complement_pin_limit_;
+}
+
+const uint8_t* FileExpertSource::device_alias(int64_t layer, int64_t expert) const {
+    if (!pinned(layer, expert)) return nullptr;
+    const size_t index = (size_t) layer * (size_t) n_expert_ + (size_t) expert;
+    const uint64_t off = complement_offsets_[index];
+    if (off < complement_bytes_ && complement_device_ == nullptr) return nullptr;
+    if (off >= homes_start()) {
+        const int r = detail::home_region_find(homes_, off, blob_bytes_at(layer, expert));
+        return r >= 0 ? homes_[(size_t) r].device + (size_t) (off - homes_[(size_t) r].base) : nullptr;
+    }
+    if (off >= complement_bytes_) return top_device_ + (size_t) (off - complement_bytes_);
+    return complement_slice_at_.empty() ? complement_device_ + (size_t) off :
+        ram_pin_alias(complement_slice_at_, complement_slice_dev_, off);
+}
+
+bool FileExpertSource::pcie_layer(int64_t layer) const {
+    if (complement_ready_ && complement_pinned_ && complement_device_ != nullptr)
+        return layer >= 0 && layer < n_layers_;
+    return device_alias(layer, 0) != nullptr;
+}
+
+}  // namespace basalt::core
