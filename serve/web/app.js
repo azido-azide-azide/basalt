@@ -1189,6 +1189,12 @@ function labelledBar(parts, T, px) {
       if (c.pos + c.need > 100 && c.short !== c.term) { c.need = c.needS; c.name = c.short; }
       prevEnd = c.pos + c.need + 0.8;                                                   // a breath between labels
     }
+    // the tail slice (Free / Available) ends at the bar's edge: its label right-anchors there, flush with
+    // the bar's right edge under the tail's free space, and claims that end first - a neighbour that
+    // cannot clear it leaves the row
+    const last = segs[segs.length - 1];
+    if (last) last.tail = last.at + last.w >= 99.9;   // the slice that ends at the bar's edge wears the tail label
+    if (last && last.tail) last.pos = 100 - last.need;   // its zone is the anchored one: neighbours clear against it
     // a label that fell to its short form takes the long form back when the room to the next label
     // allows it - the tail's right-anchor leaves the bar's end to the Free/Available label, so the
     // middle labels reclaim width instead of staying abbreviated
@@ -1197,12 +1203,6 @@ function labelledBar(parts, T, px) {
       if (c.name === c.short && c.short !== c.term &&
           c.pos + c.needT + 0.8 <= (segs[i + 1] ? segs[i + 1].pos : 100)) { c.need = c.needT; c.name = c.term; }
     }
-    // the tail slice (Free / Available) ends at the bar's edge: its label right-anchors there, flush with
-    // the bar's right edge under the tail's free space, and claims that end first - a neighbour that
-    // cannot clear it leaves the row
-    const last = segs[segs.length - 1];
-    if (last) last.tail = last.at + last.w >= 99.9;   // the slice that ends at the bar's edge wears the tail label
-    if (last && last.tail) last.pos = Math.min(last.pos, 100 - last.need);
     // a label that lands on the next one tries its own slice's right edge, then the gap just before
     // that label, then the same two places in the short form, before it gives up the row
     for (let i = 0; i + 1 < segs.length; ++i) {
