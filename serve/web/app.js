@@ -627,7 +627,10 @@ $("#tabs").addEventListener("click", e => { const b = e.target.closest("button[d
   const clamp = h => Math.round(Math.max(300, Math.min(h, Math.max(320, innerHeight - chromeH() - floor()))));
   const read = () => { const v = getComputedStyle(ROOT).getPropertyValue("--panel-h"); return parseInt(v) || 360; };
   const put = h => { ROOT.style.setProperty("--panel-h", clamp(h) + "px"); fitStrips(); };   // the strips re-choose their axis numbers as the row height moves
-  const clear = () => { ROOT.style.removeProperty("--panel-h"); fitStrips(); try { localStorage.removeItem(KEY); } catch (e) {} auto = true; lastPut = 0; };
+  const clear = () => { ROOT.style.removeProperty("--panel-h"); fitStrips(); try { localStorage.removeItem(KEY); } catch (e) {} auto = true; lastPut = 0;
+    // hug on the spot: without this the reset sits at the CSS clamp until the next state tick re-hugs,
+    // and the in-between height reads as the landing spot
+    const h = slotsH(); if (h) { lastPut = h; put(h); } };
   const keep = h => { try { localStorage.setItem(KEY, String(clamp(h))); } catch (e) {} };   // the clamped value: a stored oversized height would overflow the page on the next load
   const slotsH = () => {   // the slots pane's natural height: an off-flow clone (the pane may be hidden), content plus padding
     const pn = $("#p-slots");
