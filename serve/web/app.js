@@ -606,6 +606,7 @@ $("#tabs").addEventListener("click", e => { const b = e.target.closest("button[d
 /* ---- split: the grip between hero and panel trades hero height for panel height; the setting is kept in localStorage ---- */
 (() => {
   const KEY = "basalt.split", ROOT = document.documentElement;
+  let auto = true, lastPut = 0;   // until the user drags, the panel hugs the slots content: its default leaves no scrollbar
   const heroFloor = () => parseInt(getComputedStyle(ROOT).getPropertyValue("--hero-floor")) || 340;   // the CSS floor: .hero's min-height, the absolute bottom
   let fitH = 0, fitAt = 0;   // the height the hero needs to show all of itself; measured, not guessed: the fixed floor let the charts squash past their min-heights and clip against the grip, so the graph-to-grip gap collapsed at the top of a drag
   const measureFit = () => {   // an off-flow auto-height clone: its grid and flex columns resolve to natural heights, so offsetHeight is exactly hero-min + padding
@@ -626,23 +627,40 @@ $("#tabs").addEventListener("click", e => { const b = e.target.closest("button[d
   const clamp = h => Math.round(Math.max(300, Math.min(h, Math.max(320, innerHeight - chromeH() - floor()))));
   const read = () => { const v = getComputedStyle(ROOT).getPropertyValue("--panel-h"); return parseInt(v) || 360; };
   const put = h => { ROOT.style.setProperty("--panel-h", clamp(h) + "px"); fitStrips(); };   // the strips re-choose their axis numbers as the row height moves
-  const clear = () => { ROOT.style.removeProperty("--panel-h"); fitStrips(); try { localStorage.removeItem(KEY); } catch (e) {} };
+  const clear = () => { ROOT.style.removeProperty("--panel-h"); fitStrips(); try { localStorage.removeItem(KEY); } catch (e) {} auto = true; lastPut = 0; };
   const keep = h => { try { localStorage.setItem(KEY, String(clamp(h))); } catch (e) {} };   // the clamped value: a stored oversized height would overflow the page on the next load
+  const slotsH = () => {   // the slots pane's natural height: an off-flow clone (the pane may be hidden), content plus padding
+    const pn = $("#p-slots");
+    if (!pn || typeof pn.cloneNode !== "function" || !pn.parentNode) return 0;
+    const c = pn.cloneNode(true);
+    Object.assign(c.style, { position: "absolute", top: "-99999px", left: "0", width: pn.offsetWidth + "px", height: "auto", overflow: "visible", visibility: "hidden", pointerEvents: "none" });
+    c.removeAttribute("hidden");
+    pn.parentNode.appendChild(c);
+    const kid = c.firstElementChild, cs = getComputedStyle(c);
+    const h = (kid ? kid.offsetHeight : 0) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+    c.remove();
+    return h;
+  };
+  const fit = () => {   // the panel hugs the slots content while the user has not taken over the grip
+    const h = slotsH(); if (!h || Math.abs(h - lastPut) <= 4) return;
+    lastPut = h; put(h);
+  };
+  window.splitAuto = { auto: () => auto, fit };
   const el = $("#split"); if (!el) return;
-  try { const s = parseInt(localStorage.getItem(KEY)); if (s) put(s); } catch (e) {}
+  try { const s = parseInt(localStorage.getItem(KEY)); if (s) { put(s); auto = false; } } catch (e) {}
   let y0 = 0, h0 = 0;
-  el.addEventListener("pointerdown", e => { e.preventDefault(); y0 = e.clientY; h0 = read(); el.classList.add("drag"); el.setPointerCapture(e.pointerId); });
+  el.addEventListener("pointerdown", e => { e.preventDefault(); auto = false; y0 = e.clientY; h0 = read(); el.classList.add("drag"); el.setPointerCapture(e.pointerId); });
   el.addEventListener("pointermove", e => { if (el.classList.contains("drag")) { put(h0 + (y0 - e.clientY)); keep(read()); } });
   const end = () => { if (el.classList.remove("drag")) keep(read()); };
   el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
   el.addEventListener("dblclick", clear);
   el.addEventListener("keydown", e => {
-    if (e.key === "ArrowUp" || e.key === "ArrowDown") { put(read() + (e.key === "ArrowUp" ? 24 : -24)); keep(read()); e.preventDefault(); }
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") { auto = false; put(read() + (e.key === "ArrowUp" ? 24 : -24)); keep(read()); e.preventDefault(); }
     else if (e.key === "Home") clear();
   });
   window.addEventListener("resize", () => {   // a smaller window must not keep the old drag: the grip (and the whole split layout) only lives above 760px of height
     if (getComputedStyle(el).display === "none") return;
-    fitH = 0;   // width drives how tall the columns want to be: the measurement must not be reused across a resize
+    fitH = 0; lastPut = 0;   // width drives how tall the columns want to be: the measurement must not be reused across a resize
     try { const s = parseInt(localStorage.getItem(KEY)); put(s || read()); keep(read()); } catch (e) { put(read()); }
   });
 })();
@@ -1354,10 +1372,12 @@ function draw() {
   drawHero(live, hist, reqs, M.best || {}, slots, total);
   if (!none) drawExperts(eng, reqs[0], Math.max(0, ((M.hardware || {}).gpus || []).length - 1));
   drawTabs(live, reqs, slots, total, (M.hardware || {}).gpus || []);
-  // only the open pane is drawn; the others are drawn when opened
+  // the slots pane is always drawn, hidden included: the split default fits to its content, no scrollbar there
+  drawSlots(slots, slots.map((_, k) => tail((hist.slot_tok_s || [])[k])), reqs, total);
+  if (window.splitAuto && window.splitAuto.auto()) window.splitAuto.fit();
+  // the other open pane is drawn; the rest are drawn when opened
   if (tab === "req") drawReq(live, reqs, total);
   else if (tab === "stats") drawStats(live, reqs);
-  else if (tab === "slots") drawSlots(slots, slots.map((_, k) => tail((hist.slot_tok_s || [])[k])), reqs, total);
   else if (tab === "hw") drawHw(M.hardware || {}, M.hardware_static || {}, hist, eng);
 }
 
