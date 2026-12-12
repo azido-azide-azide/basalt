@@ -1189,6 +1189,14 @@ function labelledBar(parts, T, px) {
       if (c.pos + c.need > 100 && c.short !== c.term) { c.need = c.needS; c.name = c.short; }
       prevEnd = c.pos + c.need + 0.8;                                                   // a breath between labels
     }
+    // a label that fell to its short form takes the long form back when the room to the next label
+    // allows it - the tail's right-anchor leaves the bar's end to the Free/Available label, so the
+    // middle labels reclaim width instead of staying abbreviated
+    for (let i = 0; i < segs.length; ++i) {
+      const c = segs[i];
+      if (c.name === c.short && c.short !== c.term &&
+          c.pos + c.needT + 0.8 <= (segs[i + 1] ? segs[i + 1].pos : 100)) { c.need = c.needT; c.name = c.term; }
+    }
     // the tail slice (Free / Available) ends at the bar's edge: its label right-anchors there, flush with
     // the bar's right edge under the tail's free space, and claims that end first - a neighbour that
     // cannot clear it leaves the row
