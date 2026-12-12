@@ -17,6 +17,8 @@
 
 #include <cstdio>
 
+#include <cstdio>
+
 namespace basalt::models::qwen4exp::generate {
 
 namespace {
