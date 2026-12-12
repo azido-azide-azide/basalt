@@ -392,8 +392,14 @@ def hardware_view(now: dict, static: dict, info: dict, cards: dict, l3: list[lis
     kern = kern if isinstance(kern, int) else None
     hw["ram_parts"] = None
     if isinstance(cached, int) and isinstance(used, int):
-        experts = min(used, int(info.get("ram_experts_mib") or 0) << 20)
-        ngram = min(used, int(info.get("ram_ngram_mib") or 0) << 20)   # the n-gram table's RAM staging (--ple-io ram)
-        hw["ram_parts"] = {"experts": experts, "ngram": ngram, "page_cache": cached, "kernel": kern,
-                           "apps": used - experts - ngram - (kern or 0), "other": used - experts - ngram}
+        # The engine's claims can overcount what the sampler calls used (a file-backed expert arena's pages are cache,
+        # not "used"), so each part claims from what is left, in order of certainty: the n-gram table's staging is
+        # anonymous held memory, the kernel's bytes are the kernel's, the expert tier's may be only partly resident.
+        ngram = max(0, min(used, int(info.get("ram_ngram_mib") or 0) << 20))
+        rest = used - ngram
+        kern_c = max(0, min(rest, kern or 0))
+        rest -= kern_c
+        experts = max(0, min(rest, int(info.get("ram_experts_mib") or 0) << 20))
+        hw["ram_parts"] = {"experts": experts, "ngram": ngram, "page_cache": cached, "kernel": kern_c,
+                           "apps": rest - experts, "other": max(0, used - experts - ngram)}
     return hw
