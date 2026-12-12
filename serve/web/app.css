@@ -504,6 +504,23 @@ table.mini td { padding: 4px 8px 4px 0; line-height: 16px; border-top: 1px solid
 .cells dd .u { font-weight: 400; font-size: var(--fs-meta); }
 .hw-s .cells { grid-template-columns: 1fr 1fr; }
 .gpu .vb { display: flex; flex-direction: column; gap: 8px; }
+/* the rich two-GPU panel shares its rows by construction: cards and sys column dissolve into one grid, so the
+   VRAM/RAM row, the strip/Read row and the cells row sit on one level at any width; row 1 takes the spare height */
+@media (min-width: 1181px) and (min-height: 761px) {
+  .hw:has(.gpus.rich) { grid-template-columns: repeat(2, minmax(0, 1fr)) 340px; grid-template-rows: minmax(min-content, 1fr) auto auto auto; column-gap: 48px; row-gap: clamp(12px, calc(2.4 * var(--vh)), 26px); }
+  .hw:has(.gpus.rich.n1) { grid-template-columns: minmax(0, 1fr) 340px; }
+  .hw:has(.gpus.rich) .hw-g, .hw:has(.gpus.rich) .gpus.rich, .hw:has(.gpus.rich) .gpu, .hw:has(.gpus.rich) .hw-s { display: contents; }
+  .hw:has(.gpus.rich) .gpus.rich .gpu:nth-child(1) > * { grid-column: 1; }
+  .hw:has(.gpus.rich) .gpus.rich .gpu:nth-child(2) > * { grid-column: 2; }
+  .hw:has(.gpus.rich) .hw-s > * { grid-column: 3; }
+  .hw:has(.gpus.rich) .hw-s > .blk:nth-child(1) { grid-row: 1; }
+  .hw:has(.gpus.rich) .hw-s > .blk:nth-child(2) { grid-row: 2; }
+  .hw:has(.gpus.rich) .hw-s > .blk:nth-child(3) { grid-row: 3; }
+  .hw:has(.gpus.rich) .gh, .hw:has(.gpus.rich) .gch3 { grid-row: 1; }
+  .hw:has(.gpus.rich) .vb { grid-row: 2; }
+  .hw:has(.gpus.rich) .srow { grid-row: 3; }
+  .hw:has(.gpus.rich) .cells { grid-row: 4; }
+}
 .hw { height: 100%; align-content: stretch; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 56px; }
 .hw-g { min-height: 0; }   /* .hw-s keeps min-height auto: the column track must not size below its content */
 .hw-s { display: flex; flex-direction: column; justify-content: space-between; gap: clamp(12px, calc(2.4 * var(--vh)), 26px); }
@@ -526,7 +543,6 @@ table.mini td { padding: 4px 8px 4px 0; line-height: 16px; border-top: 1px solid
 /* the GPU columns fit the panel without scrolling: shorter charts, tighter gaps */
 .hw .gpu { gap: 12px; }
 .hw .gpu > .gh, .hw .gpu > .vb, .hw .gpu > .cells, .hw .gpu > .srow { flex: none; }
-.hw .gpu > .srow { margin-bottom: calc(clamp(12px, calc(2.4 * var(--vh)), 26px) - 12px); }   /* the gap under the strip matches the sys column's, so the strip and the Read row share a level */
 .hw .gch3 { flex: 1 1 auto; min-height: 0; }
 .hw .sb-met .sb-ch { flex: 1 1 auto; }   /* the chart fills the column share the gch3 row gave it */   /* the chart row absorbs the spare height */
 .hw-g .gpus { height: 100%; }
