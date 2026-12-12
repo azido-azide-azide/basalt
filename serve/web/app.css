@@ -526,7 +526,8 @@ table.mini td { padding: 4px 8px 4px 0; line-height: 16px; border-top: 1px solid
 /* the GPU columns fit the panel without scrolling: shorter charts, tighter gaps */
 .hw .gpu { gap: 12px; }
 .hw .gpu > .gh, .hw .gpu > .vb, .hw .gpu > .cells { flex: none; }
-.hw .gch3 { flex: 1 1 auto; min-height: 0; }   /* the chart row absorbs the spare height */
+.hw .gch3 { flex: 1 1 auto; min-height: 0; }
+.hw .sb-met .sb-ch { flex: 1 1 auto; }   /* the chart fills the column share the gch3 row gave it */   /* the chart row absorbs the spare height */
 .hw-g .gpus { height: 100%; }
 .hw .gch { gap: 10px; }
 .hw .sb-met { gap: 6px; }
