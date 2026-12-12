@@ -65,19 +65,22 @@ const poly = (pts, attrs) => `<polyline points="${pts.join(" ")}" fill="none" ve
 const area = (pts, fill) => `<polygon points="${pts[0].split(",")[0]},100 ${pts.join(" ")} ${pts[pts.length - 1].split(",")[0]},100" fill="${fill}"/>`;
 const baseLine = `<line x1="0" y1="100" x2="100" y2="100" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
 let gid = 0;
-// a hardware chart: filled line between lo and hi; `limit` draws a dashed line at the top
-function sbChart(a, lo, hi, accent, limit) {
+// a hardware chart: filled line between lo and hi; `limit` draws a dashed line at the top. With a `key` the chart
+// joins the hover overlay like the rate strips: the series and its axis go into hwSeries, the key rides the element
+const hwSeries = new Map(), hwHover = new Map();   // hwSeries is rebuilt each draw; hwHover keeps the pointer's sample across redraws
+function sbChart(a, lo, hi, accent, limit, key) {
   const id = `sbg${++gid}`, tint = accent ? "255,122,61" : "154,164,173";
   const segs = lines(a, v => clamp(100 - (v - lo) / (hi - lo) * 100, 1, 99));
-  return `<div class="sb-ch"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1">`
+  return `<div class="sb-ch"${key ? ` data-hw="${key}"` : ""}><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1">`
     + `<stop offset="0" stop-color="rgba(${tint},.16)"/><stop offset="1" stop-color="rgba(${tint},.02)"/></linearGradient></defs>${baseLine}`
     + (limit ? `<line x1="0" y1="1" x2="100" y2="1" stroke="var(--basalt-500)" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>` : "")
     + segs.map(p => area(p, `url(#${id})`) + poly(p, `stroke="${accent ? "var(--accent)" : "var(--fg-2)"}" stroke-width="1.5"`)).join("")
     + `</svg></div>`;
 }
-function spark(a, max) {
+function spark(a, max, key) {
   const segs = lines(a, v => 100 - Math.min(v, max) / max * 96 - 2);
-  return `<div class="spark"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}`
+  if (key) hwSeries.set(key, { a, yf: v => 100 - Math.min(v, max) / max * 96 - 2, unit: " MB/s", dec: 1 });
+  return `<div class="spark"${key ? ` data-hw="${key}"` : ""}><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}`
     + segs.map(p => area(p, "rgba(154,164,173,.08)") + poly(p, `stroke="var(--fg-2)" stroke-width="1.4"`)).join("") + `</svg></div>`;
 }
 // a hero chart: one 60 s line with its fill, and the top of the axis as the only tick
@@ -91,13 +94,28 @@ function miniChart(a, color, fill, shown) {
 }
 // hover on a hero chart: a guide line, a dot and "412 tok/s · 23 s ago" at the sample under the pointer (mouse or touch). The
 // chart is redrawn on every poll, so the pointer's position is kept on the container and the overlay is put back after each draw.
+// `el._unit` (hardware charts) swaps the tok/s label for "{rate}{unit} · ..."; `data-pin` keeps the detail in the
+// chart's corner instead of at the pointer; the detail steps aside the header text it crosses,
+// in a rate strip's legend or a hardware metric's row alike.
+// the disk row's value cell: hidden but still holding its box, with an absolutely-positioned span carrying the
+// hovered speed in its place - the row's grid never reflows, like the default graphs' overlay
+function valNote(el, s) {
+  let vn = el._valNote;
+  if (!vn || !vn.isConnected) {
+    vn = el._valNote = document.createElement("span");
+    vn.className = "hv-val";
+    el._noteInto.parentElement.append(vn);
+  }
+  text(vn, s);
+  el._noteInto.style.visibility = "hidden";
+}
 function hoverChart(el, a, yf) {
   el._a = a; el._yf = yf || null; el._pin = !!el.dataset.pin;   // pinned: the detail sits top-right over the max tick instead of riding the pointer
   const paint = () => {
     let g = el.querySelector(".hv");
     const svg = el.querySelector("svg"), i = el._i;
-    const strip = el.closest(".strip");
-    if (i == null || !svg) { if (g) g.remove(); const nt0 = el.querySelector(".hv-note"); if (nt0) nt0.hidden = true; if (strip) strip.querySelectorAll(".sh > span.obstructed").forEach(s => s.classList.remove("obstructed")); return; }
+    const strip = el.closest(".strip"), met = strip ? null : el.closest(".sb-met"), head = strip || met, hq = strip ? ".sh > span" : met ? ".sb-row > span" : null;
+    if (i == null || !svg) { if (g) g.remove(); const nt0 = el.querySelector(".hv-note"); if (nt0) nt0.hidden = true; if (el._noteInto) { el._noteInto.style.visibility = ""; if (el._valNote) el._valNote.remove(); } if (head) head.querySelectorAll(hq + ".obstructed").forEach(s => s.classList.remove("obstructed")); return; }
     const v = a[i], max = +svg.dataset.max, x = i / (a.length - 1) * 100, ago = a.length - 1 - i;
     if (!g) { g = document.createElement("div"); g.className = "hv"; g.innerHTML = `<i></i><b></b><span></span>`; el.append(g); }
     const sr = svg.getBoundingClientRect(), er = el.getBoundingClientRect();   // offsetLeft is an HTMLElement property - an svg has none
@@ -105,19 +123,23 @@ function hoverChart(el, a, yf) {
     g.classList.toggle("flip", x > 60);
     g.classList.toggle("off", v == null);
     g.children[1].style.top = v == null ? "" : `${el._yf ? el._yf(v) : 100 - 3 - Math.min(v, max) / max * 90}%`;
-    const label = v == null ? BTI18N.t('ui.hoverIdle', { ago }) : ago ? BTI18N.t('ui.rateAgo', { rate: fmt(v), ago }) : BTI18N.t('ui.rateNow', { rate: fmt(v) });
-    if (el._pin) {
-      text(g.children[2], "");   // the strip's note is anchored to the corner, not to the guide
+    const rate = el._unit ? fmt(v, el._dec || 0) + el._unit : fmt(v);
+    const label = v == null ? BTI18N.t('ui.hoverIdle', { ago }) : ago ? BTI18N.t(el._unit ? 'ui.valAgo' : 'ui.rateAgo', { rate, ago }) : BTI18N.t(el._unit ? 'ui.valNow' : 'ui.rateNow', { rate });
+    if (el._pin && el._noteInto) {
+      text(g.children[2], "");
+      valNote(el, v == null ? "-" : rate);   // the row's value cell swaps to the hovered speed, box and all
+    } else if (el._pin) {
+      text(g.children[2], "");   // the pinned detail is anchored to the chart's corner, not to the guide
       let nt = el.querySelector(".hv-note");
       if (!nt) { nt = document.createElement("span"); nt.className = "hv-note"; el.append(nt); }
       nt.textContent = label; nt.hidden = false;
     } else text(g.children[2], label);
-    if (strip) {   // only the header text the detail actually crosses steps aside - the rest of the line stays readable.
+    if (head) {   // only the header text the detail actually crosses steps aside - the rest of the line stays readable.
       // the compare is against each span's TEXT box, not its element box: the legend span is flex:1 and its empty tail
       // reaching under the detail must not hide the legend
       const det = el._pin ? el.querySelector(".hv-note") : g.children[2];
       const dr = det.getBoundingClientRect();
-      strip.querySelectorAll(".sh > span").forEach(s => {
+      head.querySelectorAll(hq).forEach(s => {
         const rg = document.createRange(); rg.selectNodeContents(s);
         const hr = rg.getBoundingClientRect(); rg.detach();
         s.classList.toggle("obstructed", !(dr.right < hr.left || dr.left > hr.right || dr.bottom < hr.top || dr.top > hr.bottom));
@@ -305,11 +327,17 @@ const q = (sorted, p) => sorted.length ? sorted[clamp(Math.ceil(sorted.length * 
 const T_VRAM = "var(--t-vram)", T_PEER = "var(--t-peer)", T_CPU = "var(--t-cpu)", T_SSD = "var(--warn)";
 const TIERS = ["t0", "t1", "t2", "t3"], SPLIT_CELLS = 640;
 let mapKey = "";
-const MAP_COLS = 36, MAP_CELLS = 576;   // the engine's map: every model's experts (or a dense model's weights) over 576 cells
+const MAP_CELLS = 576;   // the engine's map: every model's experts (or a dense model's weights) over 576 cells
+const MAP_SHAPES = [72, 64, 48, 36, 32, 24, 18, 16, 12];   // column counts that make a full block of 576
+let mapCols = 36;   // the drawn block's columns: each row is a band of layers, top to bottom
 function mapLayout(N, W, H, g = 2, pad = 0) {
-  if (N === MAP_CELLS) {   // the full 36 x 16 block, as large as the panel allows (pad: columns kept free on the left)
-    const r = N / MAP_COLS, wW = W / (MAP_COLS + .5 + pad) - g, wH = ((H - r * g * .87) / (r * .75 + .25)) / 1.1547, w = Math.max(3, Math.min(wW, wH));
-    return { c: MAP_COLS, r, w, h: w * 1.1547 };
+  if (N === MAP_CELLS) {   // a full block in the shape whose cells come out largest for the panel (pad: columns kept free on the left)
+    let best = null;
+    for (const c of MAP_SHAPES) {
+      const r = N / c, wW = W / (c + .5 + pad) - g, wH = ((H - r * g * .87) / (r * .75 + .25)) / 1.1547, w = Math.max(3, Math.min(wW, wH));
+      if (!best || w > best.w + .01 || (Math.abs(w - best.w) <= .01 && c === 36)) best = { c, r, w, h: w * 1.1547 };
+    }
+    return best;
   }
   let best = null;
   for (let c = 8; c <= 90; c++) {
@@ -325,7 +353,8 @@ function buildMap(N, pad = 0) {
   if (key === mapKey) return true;
   mapKey = key;
   const { c, r, w, h } = mapLayout(N, W, H, 2, pad), g = 2, sx = w + g, sy = h * .75 + g * .87;
-  const usedW = c * sx + sx / 2 - g, usedH = r * sy + h * .25, ox = (W - usedW + pad * sx) / 2, oy = (H - usedH) / 2;
+  mapCols = c;
+  const usedW = c * sx + sx / 2 - g, usedH = r * sy + h * .25, ox = 1 + pad * sx, oy = (H - usedH) / 2;   // flush left with the text above, centred in the height
   const pts = (cx, cy) => [0, 1, 2, 3, 4, 5].map(k => { const a = Math.PI / 3 * k - Math.PI / 2; return `${(cx + Math.cos(a) * h / 2).toFixed(1)},${(cy + Math.sin(a) * h / 2).toFixed(1)}`; }).join(" ");
   let p = "";
   const xs = new Float32Array(N), ys = new Float32Array(N);
@@ -427,7 +456,7 @@ function actHex(g, x, y, R) {
 function sweepFrame(dt) {
   // the forward pass a row at a time: each row a band of layers, top to bottom; the row being read lights whole, the ones
   // above fade behind it. One pass shown per sweep, quicker as decode is (log scale)
-  const g = XA.cv.getContext("2d"), n = XA.heat.length, R = XA.R, sw = XA.sweep, rows = Math.ceil(n / MAP_COLS);
+  const g = XA.cv.getContext("2d"), n = XA.heat.length, R = XA.R, sw = XA.sweep, rows = Math.ceil(n / mapCols);
   g.clearRect(0, 0, XA.W, XA.H);
   const period = clamp(3.4 - .5 * Math.log2(Math.max(1, sw.tps) / 25), 1.6, 3.4);
   const row0 = Math.floor(sw.pos) % rows;
@@ -435,7 +464,7 @@ function sweepFrame(dt) {
   const row = Math.floor(sw.pos) % rows, band = sw.prefill ? 3 : 1, down = 1 - Math.exp(-dt / (period / rows * 3.2));   // a trail of a few rows
   let busy = sw.on;
   for (let i = 0; i < n; i++) {
-    let d = row - Math.floor(i / MAP_COLS); if (d < 0) d += rows;
+    let d = row - Math.floor(i / mapCols); if (d < 0) d += rows;
     const t = sw.on && d < band ? 1 : 0;
     let h = XA.heat[i]; h = t > h ? t : h + (t - h) * down; XA.heat[i] = h;
     if (h > .01) busy = true;
@@ -493,12 +522,19 @@ function actFrame(dt) {
   return busy || XA.rip.length > 0 || (rate != null && XA.spr > 0);
 }
 new ResizeObserver(() => { mapKey = ""; if (M) draw(); }).observe($("#exp-map"));
-// ram: the CPU · RAM swatch drawn as the map draws a RAM cell (dark with an outline)
-const legend = (tiers, ram) => tiers.map(t => `<div style="--c:${t[1]}"${ram && t[3] !== "t0" && t[3] !== "t1" ? ` class="ram"` : ""}><span>${esc(t[0])}</span><b>${t[2] == null ? "-" : `${(t[2] * 100).toFixed(1)}%`}</b></div>`).join("");
+// the column reads like decode and prefill: the first tier is the figure, the others and the held count are the line under it.
+// ram: the CPU swatch drawn as the map draws a RAM cell (dark with an outline)
+const swatch = (t, ram, inner) => `<span class="sw${ram && t[3] !== "t0" && t[3] !== "t1" ? " ram" : ""}" style="--c:${t[1]}">${inner}</span>`;
+function legend(tiers, ram, value, unit, extra) {
+  const [first, ...rest] = tiers;
+  html($("#exp-v"), `${first[2] == null || first[4] ? "-" : esc(value(first[2]))}<small>${unit ? `${esc(unit)} ` : ""}${swatch(first, ram, esc(first[0]))}</small>`);
+  html($("#exp-leg"), [...rest.map(t => swatch(t, ram, `${esc(t[0])} <b>${t[2] == null || t[4] ? "-" : esc(value(t[2]) + (unit ? ` ${unit}` : ""))}</b>`)),
+    ...(extra ? [`<span>${esc(extra)}</span>`] : [])].join(""));   // the entries are spaced by the legend's gap, no separator
+}
 function drawExperts(eng, r, peers) {
   // a dense model has no experts: the column says where its weights live, and flags any that are off the GPU
   const wmap = M.experts_map && M.experts_map.kind === "weights" ? M.experts_map : null, dense = wmap || num(eng.host_weight_bytes);
-  text($("#exp-h"), dense ? BTI18N.t('experts.weights') : BTI18N.t('experts.experts'));
+  html($("#exp-h"), `${esc(dense ? BTI18N.t('experts.weights') : BTI18N.t('experts.experts'))}${!dense && r ? `<span>${esc(BTI18N.t('hero.decodeLastRequest'))}</span>` : ""}`);
   if (dense) { actFeed(null); return drawWeights(eng, wmap); }
   // the tier split of the last request's routed lookups; the peer tier shows only when the engine reports it, the SSD tier and
   // the warning only while experts are read from the SSD. Every expert in VRAM: no lookup ledger exists, and the split is all VRAM
@@ -507,17 +543,17 @@ function drawExperts(eng, r, peers) {
   const spill = eng.spill, ssd = spill ? (r && num(r.ssd_share) ? r.ssd_share : hit == null ? null : 0) : 0;
   const tiers = [["VRAM", T_VRAM, hit == null ? null : hit * (1 - (peer || 0)), "t0"]];
   if (peer != null) tiers.push([peers > 1 ? BTI18N.t('experts.peerCards', { n: peers }) : peers === 1 ? BTI18N.t('experts.peerCard') : BTI18N.t('experts.overPcie'), T_PEER, peer, "t1"]);
-  tiers.push(["CPU · RAM", T_CPU, hit == null ? null : Math.max(0, (1 - hit) * (1 - (peer || 0)) - (ssd || 0)), "t2"]);
+  tiers.push(["CPU", T_CPU, hit == null ? null : Math.max(0, (1 - hit) * (1 - (peer || 0)) - (ssd || 0)), "t2"]);
   if (spill) tiers.push(["SSD", T_SSD, ssd, "t3"]);
   $(".exp").classList.toggle("spill", !!spill);
-  const held = num(eng.expert_slots) && num(eng.expert_total) ? BTI18N.t('experts.heldLine', { slots: fmt(eng.expert_slots), total: fmt(eng.expert_total) }) : "";
+  const held = num(eng.expert_slots) && num(eng.expert_total) ? BTI18N.t('experts.heldLine', { slots: fmt(Math.min(eng.expert_slots, eng.expert_total)), total: fmt(eng.expert_total) }) : "";
   $("#exp-leg").title = [spill ? BTI18N.t('experts.ssdInUse') : resident ? BTI18N.t('experts.allInVram') : BTI18N.t('experts.whereLastRequestLookupsServed'), held].filter(Boolean).join("\n");
-  html($("#exp-leg"), legend(tiers, !!M.experts_map));
+  legend(tiers, !!M.experts_map, x => `${(x * 100).toFixed(1)}%`, "", "");
   const map = M.experts_map;
   const gb = spill ? (spill.bytes / 1024 ** 3).toFixed(1) : "";
   html($("#exp-key"), spill ? `<span class="warn"><b>${esc(BTI18N.t('experts.ssdLine', { n: spill.experts, gib: gb }))}</b></span>`
     : map ? `<span>${esc(BTI18N.t('experts.shownLine', { shown: fmt(map.tier.length), total: fmt(map.total), per: fmt(Math.max(1, Math.round(map.total / map.tier.length))) }))}</span>`
-    : `<span>${held ? esc(BTI18N.t('experts.heldInVramLine', { slots: fmt(eng.expert_slots), total: fmt(eng.expert_total) })) : ""}</span><span>${resident ? esc(BTI18N.t('experts.allInVram')) : hit == null ? (r ? esc(BTI18N.t('experts.noLookupsReported')) : esc(BTI18N.t('experts.noRequestYet'))) : esc(BTI18N.t('experts.lastRequestLookups'))}</span>`);
+    : `<span>${held ? esc(BTI18N.t('experts.heldInVramLine', { slots: fmt(Math.min(eng.expert_slots, eng.expert_total)), total: fmt(eng.expert_total) })) : ""}</span><span>${resident ? esc(BTI18N.t('experts.allInVram')) : hit == null ? (r ? esc(BTI18N.t('experts.noLookupsReported')) : esc(BTI18N.t('experts.noRequestYet'))) : esc(BTI18N.t('experts.lastRequestLookups'))}</span>`);
   if (map) return drawExpertMap(map);
   actFeed(null);
   drawSplit(tiers, hit == null ? "" : [BTI18N.t('experts.splitTitle', { cells: SPLIT_CELLS }), held].filter(Boolean).join("\n"));
@@ -533,7 +569,7 @@ function drawWeights(eng, wmap) {
   $(".exp").classList.toggle("spill", bad);
   $("#exp-leg").title = ssd > 0 ? BTI18N.t('experts.ssdInUse') : spillRam > 0 ? BTI18N.t('experts.ramInUse') : BTI18N.t('experts.onTheGpu');
   const warn = ssd > 0 ? BTI18N.t('experts.weightsOnSsd', { gib: G(ssd) }) : BTI18N.t('experts.weightsInRam', { gib: G(spillRam) });
-  html($("#exp-leg"), tiers.map(t => `<div style="--c:${t[1]}"><span>${esc(t[0])}</span><b>${t[4] ? "-" : esc(BTI18N.t('ui.gibAmount', { n: G(t[2]) }))}</b></div>`).join(""));
+  legend(tiers, false, G, BTI18N.t('ui.gibAmount', { n: "" }).trim(), "");
   html($("#exp-key"), bad ? `<span class="warn"><b>${warn}</b> · ${esc(BTI18N.t('experts.slowerDecode'))}</span>` : "");
   if (!wmap) { XA.sweep = null; return drawSplit(tiers, BTI18N.t('experts.weightsSplitTitle', { cells: SPLIT_CELLS })); }
   // the weights in 576 slices, layer by layer, each where most of its bytes live; a forward pass sweeps them while a slot runs
@@ -541,7 +577,7 @@ function drawWeights(eng, wmap) {
   const slots = M.slots || [], on = slots.some(s => s.is_processing), prefill = slots.some(s => s.is_processing && s.state === "prefill");
   const live = M.live || {}, tps = num(live.tok_s) && live.tok_s > 0 ? live.tok_s : 60;
   // a row is slow where most of its slices live in RAM or on the SSD
-  const slow = Array.from({ length: Math.ceil(wmap.tier.length / MAP_COLS) }, (_, r) => wmap.tier.slice(r * MAP_COLS, (r + 1) * MAP_COLS).filter(t => t >= 2).length * 2 > MAP_COLS);
+  const slow = Array.from({ length: Math.ceil(wmap.tier.length / mapCols) }, (_, r) => wmap.tier.slice(r * mapCols, (r + 1) * mapCols).filter(t => t >= 2).length * 2 > mapCols);
   if (!XA.sweep) XA.sweep = { pos: 0 };
   Object.assign(XA.sweep, { on, prefill, tps, slow });
   XA.rate = null; XA.rip = [];
@@ -549,8 +585,8 @@ function drawWeights(eng, wmap) {
   $("#exp-map").title = BTI18N.t('experts.weightsMapTitle');
 }
 
-/* ---- tabs: Requests | Slots | Hardware | Logs (keys 1-4 and L; #tab=req|slots|hw|logs opens one) ---- */
-const TABS = ["req", "slots", "hw", "logs"];
+/* ---- tabs: Requests | Stats | Slots | Hardware | Logs (keys 1-5 and L; #tab=req|stats|slots|hw|logs opens one) ---- */
+const TABS = ["req", "stats", "slots", "hw", "logs"];
 const fromHash = (/tab=(\w+)/.exec(location.hash) || [])[1];
 let tab = (t => TABS.includes(t) ? t : "req")(fromHash || storeGet("basalt.tab3"));
 function setTab(t) {
@@ -606,7 +642,7 @@ $("#tabs").addEventListener("click", e => { const b = e.target.closest("button[d
 const onKey = e => {
   if (e.target.closest("input, textarea, .top") || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
-  if (k >= "1" && k <= "4") setTab(TABS[+k - 1]);
+  if (k >= "1" && k <= "5") setTab(TABS[+k - 1]);
   else if (k === "l") setTab("logs");
 };
 $("#ticker").addEventListener("click", () => setTab("logs"));
@@ -614,6 +650,7 @@ function drawTabs(live, reqs, slots, total, G) {
   const n = live.queued || 0, active = slots.filter(s => s.is_processing).length;
   // while a slot runs, busy over all; otherwise the slot count, in grey
   const T = [["req", BTI18N.t('tabs.requests'), n ? BTI18N.t('tabs.queuedBadge', { n }) : reqs.length ? String(reqs.length) : "", n ? "hot" : ""],
+    ["stats", BTI18N.t('tabs.stats'), "", ""],
     ["slots", BTI18N.t('tabs.slots'), active ? (total > 1 ? BTI18N.t('tabs.activeOf', { active, total }) : BTI18N.t('tabs.oneActive')) : total > 1 ? "" : BTI18N.t('tabs.oneSlot'), active ? "hot" : ""],
     ["hw", BTI18N.t('tabs.hardware'), G.length ? BTI18N.t(G.length === 1 ? 'tabs.gpuOne' : 'tabs.gpus', { n: G.length }) : "", ""],
     ["logs", BTI18N.t('tabs.logs'), warnCount ? BTI18N.t('tabs.warnBadge', { n: warnCount }) : logCount ? fmt(logCount) : "", warnCount ? "warn" : ""]];
@@ -895,6 +932,26 @@ function fitStrips() {
     sc.classList.toggle("bare", h < 26);
   });
 }
+// the hardware charts' hover after every paint, the same way the strips' are bound: the tab is rebuilt each poll, so
+// the overlay is re-bound to fresh elements, and the pointer's sample index is kept per chart and re-painted onto the
+// fresh one (a rebuild would otherwise blank the detail until the pointer moves again)
+function bindHw() {
+  $("#p-hw").querySelectorAll(".sb-ch[data-hw], .spark[data-hw]").forEach(el => {
+    const key = el.dataset.hw, S = hwSeries.get(key);
+    if (!S || S.a.length < 2) return;
+    el._unit = S.unit || ""; el._dec = S.dec || 0;
+    el.dataset.pin = "1";   // the detail sits in the chart's corner, not at the pointer
+    const row = el.closest(".srow");   // the disk row: the hovered speed takes the momentary value's place
+    // the value cell is the row's direct <b>; the hover overlay's dot is a <b> too, deeper in the row
+    const cell = row && row.querySelector(":scope > b");
+    if (cell) el._noteInto = cell;
+    hoverChart(el, S.a, S.yf);
+    const prev = hwHover.get(key);
+    if (prev != null && prev < S.a.length) { el._i = prev; if (el._paint) el._paint(); }
+    const paint0 = el._paint;
+    el._paint = () => { paint0(); if (el._i == null) hwHover.delete(key); else hwHover.set(key, el._i); };
+  });
+}
 // the popup's whole-card view, built from the last drawn data; drawSlots calls it too, so an open popup is live
 function slotPopup(s, D) {
   const X = slotSections(s, D.series[s.id] || [], D.reqs, "full");
@@ -902,7 +959,7 @@ function slotPopup(s, D) {
   const body = X.request + X.context + (D.want.draft ? X.drafting : "") + (D.want.hit ? X.experts : "");
   const api = API[s.api] || s.api;
   return { title: `${esc(BTI18N.t('slots.slotTitle', { n: s.id + 1, state: slotWord(s) }))}${api ? ` · ${esc(api)}` : ""}`,
-           html: `<div class="scard full secfull" data-slot="${s.id}"><div class="secs" style="--secs:${cols}">${body}</div>${slotStrip(s, D.series[s.id] || [], D.max, false)}${prefillStrip(s)}</div>` };
+           html: `<div class="scard full secfull" data-slot="${s.id}"><div class="secs" style="--secs:${cols}">${body}</div>${slotStrip(s, D.series[s.id] || [], D.max)}${prefillStrip(s, true)}</div>` };
 }
 
 /* ---- Requests: queue and history | tokens per request | last and best, cache | totals ---- */
@@ -910,9 +967,24 @@ function requestsPane(live, reqs, multi) {
   const rows = [];
   if (!multi && (live.state === "reading" || live.state === "generating"))
     rows.push({ t: Date.now() / 1000 - (live.elapsed_s || 0), id: BTI18N.t('requests.running'), path: "", out: live.generated, tps: live.tok_s, dur: live.elapsed_s, live: true });
-  reqs.forEach(r => rows.push({ t: r.time, id: r.id, slot: r.slot, path: r.path, out: r.output_tokens, tps: r.decode_tok_s, dur: r.duration_s, finish: r.finish, err: r.error_msg }));
+  reqs.forEach(r => rows.push({ t: r.time, id: r.id, slot: r.slot, path: r.path, out: r.output_tokens, tps: r.decode_tok_s, dur: r.duration_s, finish: r.finish, err: r.error_msg, r }));
   if (!rows.length) return `<div class="qnone">${esc(BTI18N.t('requests.noRequestsYet'))}</div>`;
-  return `<table><thead><tr><th>${esc(BTI18N.t('requests.thTime'))}</th><th>${esc(BTI18N.t('requests.thId'))}</th>${multi ? `<th>${esc(BTI18N.t('requests.thSlot'))}</th>` : ""}<th>${esc(BTI18N.t('requests.thEndpoint'))}</th><th class="r">${esc(BTI18N.t('requests.thOutput'))}</th><th class="r">${esc(BTI18N.t('requests.thRate'))}</th><th class="r">${esc(BTI18N.t('requests.thDuration'))}</th></tr></thead><tbody>`
+  // a finished request keeps what its slot card showed: prompt and cache, prefill rate, TTFT, drafting and expert lookups;
+  // the drafting and experts columns appear only when some request has them
+  const draft = reqs.some(drafts), hit = reqs.some(r => num(r.hit_rate));
+  // counts in the table read short: 16.7k, 1.2k, 167k, 1.2M (the exact count is in the cell's title)
+  const kn = n => { const t = n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e5 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n));
+                    return n >= 1e3 ? `<span title="${fmt(n)}">${t}</span>` : t; };
+  const th = (k, r) => `<th${r ? ` class="r"` : ""}>${esc(BTI18N.t(k))}</th>`, td = v => `<td class="r">${v}</td>`;
+  // prefill is the rate the hero's "last read" uses, so a follow-up that read only a few tokens past its cache shows none
+  const before = r => !r ? td("-") + td("-") + td("-") + td("-")
+    : td(num(r.prompt_tokens) && r.prompt_tokens > 0 ? kn(r.prompt_tokens) : "-") + td(prefixHit(r) != null ? `${prefixHit(r)}%` : "-")
+      + td(realRead(r) ? kn(readRate(r)) : "-") + td(num(r.ttft_s) ? esc(BTI18N.t('ui.seconds', { n: r.ttft_s.toFixed(1) })) : "-");
+  const after = r => (draft ? td(r && accept(r) != null ? `${accept(r)}%` : "-") : "") + (hit ? td(r && num(r.hit_rate) ? `${(r.hit_rate * 100).toFixed(1)}%` : "-") : "");
+  return `<table><thead><tr><th>${esc(BTI18N.t('requests.thTime'))}</th><th>${esc(BTI18N.t('requests.thId'))}</th>${multi ? `<th>${esc(BTI18N.t('requests.thSlot'))}</th>` : ""}<th>${esc(BTI18N.t('requests.thEndpoint'))}</th><th class="r">${esc(BTI18N.t('requests.thDuration'))}</th>`
+    + th('requests.thPrompt', 1) + th('requests.thCache', 1) + th('requests.thPrefill', 1) + th('requests.thTtft', 1)
+    + `<th class="r">${esc(BTI18N.t('requests.thOutput'))}</th><th class="r">${esc(BTI18N.t('requests.thRate'))}</th>`
+    + (draft ? th('requests.thDraft', 1) : "") + (hit ? th('requests.thExperts', 1) : "") + `</tr></thead><tbody>`
     + rows.map(r => {
       // a request that did not simply stop is marked on its id, with the reason;
       // the short reason is clickable and opens the exact message
@@ -922,8 +994,7 @@ function requestsPane(live, reqs, multi) {
         : "";
       return `<tr${r.live ? ` class="live"` : ""}><td>${clock(r.t * 1000)}</td><td class="${odd}">${esc(r.id)}${reason}</td>`
         + (multi ? `<td class="dim">${num(r.slot) ? esc(BTI18N.t('requests.slotLabel', { n: r.slot + 1 })) : "-"}</td>` : "")
-        + `<td>${r.live ? "-" : esc(ep(r.path))}</td><td class="r">${num(r.out) ? fmt(r.out) : "-"}</td><td class="r">${num(r.tps) ? r.tps.toFixed(1) : "-"}</td>`
-        + `<td class="r">${num(r.dur) ? esc(BTI18N.t('ui.seconds', { n: r.dur.toFixed(1) })) : "-"}</td></tr>`;
+        + `<td>${r.live ? "-" : esc(ep(r.path))}</td><td class="r">${num(r.dur) ? esc(BTI18N.t('ui.seconds', { n: r.dur.toFixed(1) })) : "-"}</td>${before(r.r)}<td class="r">${num(r.out) ? kn(r.out) : "-"}</td><td class="r">${num(r.tps) ? r.tps.toFixed(1) : "-"}</td>${after(r.r)}</tr>`;
     }).join("") + `</tbody></table>`;
 }
 // the chip's short label: the last meaningful segment of the message
@@ -1001,31 +1072,37 @@ function sessionList(t) {
       + kv(esc(BTI18N.t('requests.uptime')), esc(uptime())) : kv(esc(BTI18N.t('requests.requestsServed')), "-")) + `</dl>`;
 }
 function drawReq(live, reqs, total) {
-  html($("#p-req"), `<div class="rq"><div class="rq-main"><h3>${esc(BTI18N.t('requests.queue'))}</h3>${queuePane(live)}<h3>${esc(BTI18N.t('requests.recentRequests'))}</h3>${requestsPane(live, reqs, total > 1)}</div>`
-    + `<div class="rq-side chart">${ctxHistory(reqs)}</div><div class="rq-side fixed">${lastList(reqs, M.best || {})}${cacheList(M.conversation, live)}</div>`
+  html($("#p-req"), `<div class="rq"><div class="rq-main"><h3>${esc(BTI18N.t('requests.queue'))}</h3>${queuePane(live)}<h3>${esc(BTI18N.t('requests.recentRequests'))}</h3>${requestsPane(live, reqs, total > 1)}</div></div>`);
+}
+// Stats: the tokens of the recent requests, the last request with the best since the server started, and the totals
+function drawStats(live, reqs) {
+  html($("#p-stats"), `<div class="stats-tab"><div class="rq-side chart">${ctxHistory(reqs)}</div><div class="rq-side fixed">${lastList(reqs, M.best || {})}${cacheList(M.conversation, live)}</div>`
     + `<div class="rq-side fixed">${sessionList(M.totals)}</div></div>`);
 }
 
 /* ---- Hardware: 1-2 cards get the rich columns, 3-4 the compact ones, 5+ a table; the System column at the right ---- */
 const sbRow = (k, v, u, st) => `<div class="sb-row"><span class="k">${k}</span>${st ? `<span class="st">${st}</span>` : ""}<span class="num">${v}${u ? `<span class="u">${u}</span>` : ""}</span></div>`;
 const r0 = v => num(v) ? String(Math.round(v)) : "-";
-function sbLoad(h, now, label = esc(BTI18N.t('hardware.load'))) {
+function sbLoad(h, now, label = esc(BTI18N.t('hardware.load')), key) {
   const s = stats(h);
-  return `<div class="sb-met">${sbRow(label, num(now) ? `${Math.round(now)}%` : "-", "", s ? esc(BTI18N.t('hardware.minAvg', { min: Math.round(s.min), avg: Math.round(s.avg) })) : "")}${sbChart(h, 0, 100, true)}</div>`;
+  if (key) hwSeries.set(key, { a: h, yf: v => clamp(100 - v, 1, 99), unit: "%" });
+  return `<div class="sb-met">${sbRow(label, num(now) ? `${Math.round(now)}%` : "-", "", s ? esc(BTI18N.t('hardware.minAvg', { min: Math.round(s.min), avg: Math.round(s.avg) })) : "")}${sbChart(h, 0, 100, true, null, key)}</div>`;
 }
-function sbPower(h, now, lim) {
+function sbPower(h, now, lim, key) {
   const s = stats(h), top = num(lim) && lim > 0 ? lim : Math.max(1, s ? s.max : 1);
-  return `<div class="sb-met">${sbRow(esc(BTI18N.t('hardware.power')), `${r0(now)}${num(lim) ? ` / ${Math.round(lim)}` : ""}`, "W", s ? esc(BTI18N.t('hardware.avgW', { avg: Math.round(s.avg) })) : "")}${sbChart(h, 0, top, false, num(lim))}</div>`;
+  if (key) hwSeries.set(key, { a: h, yf: v => clamp(100 - v / top * 100, 1, 99), unit: " W" });
+  return `<div class="sb-met">${sbRow(esc(BTI18N.t('hardware.power')), `${r0(now)}${num(lim) ? ` / ${Math.round(lim)}` : ""}`, "W", s ? esc(BTI18N.t('hardware.avgW', { avg: Math.round(s.avg) })) : "")}${sbChart(h, 0, top, false, num(lim), key)}</div>`;
 }
-function sbTemp(h, now) {
+function sbTemp(h, now, key) {
   const s = stats(h), lo = Math.min(40, s ? Math.floor(s.min) - 5 : 40), hi = Math.max(85, s ? Math.ceil(s.max) + 5 : 85);
-  return `<div class="sb-met">${sbRow(esc(BTI18N.t('hardware.temp')), r0(now), "°C", s ? esc(BTI18N.t('hardware.minMaxTemp', { min: Math.round(s.min), max: Math.round(s.max) })) : "")}${sbChart(h, lo, hi, false)}</div>`;
+  if (key) hwSeries.set(key, { a: h, yf: v => clamp(100 - (v - lo) / (hi - lo) * 100, 1, 99), unit: " °C" });
+  return `<div class="sb-met">${sbRow(esc(BTI18N.t('hardware.temp')), r0(now), "°C", s ? esc(BTI18N.t('hardware.minMaxTemp', { min: Math.round(s.min), max: Math.round(s.max) })) : "")}${sbChart(h, lo, hi, false, null, key)}</div>`;
 }
 const gpuMeta = g => `${num(g.temp) ? `<b>${Math.round(g.temp)}</b> °C` : ""}${num(g.temp) && link(g) ? " · " : ""}${esc(link(g))}`;
 const vramRow = g => `<div class="sb-met">${sbRow(esc(BTI18N.t('hardware.vram')), num(g.mem_used) ? `${gib(g.mem_used)} / ${gib(g.mem_total)}` : "-", "GiB")}${bar(num(g.mem_total) ? g.mem_used / g.mem_total : 0)}</div>`;
 function sbGpu(g, h, name, short, foot) {
   return `<div class="gpu"><div class="gh" title="${esc(name)}"><span class="gn">${esc(short || name)}</span><span class="gm">${gpuMeta(g)}</span></div>`
-    + vramRow(g) + `<div class="gch">${sbLoad(tail(h.util), g.util)}${sbPower(tail(h.power), g.power, g.power_limit)}${sbTemp(tail(h.temp), g.temp)}</div>`
+    + vramRow(g) + `<div class="gch">${sbLoad(tail(h.util), g.util, undefined, g.index + ":util")}${sbPower(tail(h.power), g.power, g.power_limit, g.index + ":power")}${sbTemp(tail(h.temp), g.temp, g.index + ":temp")}</div>`
     + (foot ? `<div class="gfoot" title="${esc(BTI18N.t('hardware.gpuFootTitle'))}">${foot}</div>` : "") + `</div>`;
 }
 function sbTable(G, H, names) {
@@ -1043,31 +1120,72 @@ function sbTable(G, H, names) {
   const sum = k => G.reduce((t, g) => t + (num(g[k]) ? g[k] : 0), 0);
   const load = G.filter(g => num(g.util)), mean = load.length ? load.reduce((t, g) => t + g.util, 0) / load.length : null;
   return h + `</div><div class="gpu agg"><div class="gh"><span class="gn">${esc(BTI18N.t('hardware.allGpus', { n: G.length }))}</span></div><div class="gch">`
-    + sbLoad(series("util"), mean, esc(BTI18N.t('hardware.meanLoad'))) + sbPower(series("power"), sum("power"), sum("power_limit") || null) + `</div></div>`;
+    + sbLoad(series("util"), mean, esc(BTI18N.t('hardware.meanLoad')), "agg:util") + sbPower(series("power"), sum("power"), sum("power_limit") || null, "agg:power") + `</div></div>`;
 }
-// a labelled stacked bar: every segment's name and value sit under the bar. The whole term is drawn when the slice
-// can hold its text and the short form only when it cannot; each label then slides right just enough to never
-// overlap the neighbour's text, and a row that would leave the bar slides back as one unit (a packed tail, at worst
-// a label starting a little left of its slice). parts: [short, colour, bytes, whole term?] - hovering either the
+// a labelled stacked bar: every segment's name and value sit under the bar. A label stays at its slice's start and
+// slides right only as far as it must to clear its neighbour; a term that would overrun the bar falls back to the
+// short form at the same start, and a label that still cannot fit inside the bar leaves the row - its slice keeps
+// the title, so the figure stays one hover away. parts: [short, colour, bytes, whole term?] - hovering either the
 // slice or the label names it fully
 function labelledBar(parts, T, px) {
-  const need = w => (Math.max(w.length, 4) * 7 + 10) / px * 100;
+  // the span stacks name over value and the two lines differ in size: the 11px name runs ~7.1px a
+  // character and the 12px value ~7.8px on this stack's font, so the reservation covers the wider
+  // of the two lines, plus 2px of slack
+  const need = (w, v) => (Math.max(w.length * 7.1, v.length * 7.8) + 2) / px * 100;
   let at = 0;
   const segs = parts.map(p => {
-    const w = p[2] / T * 100, term = p[3] || p[0];
-    let name = term, nw = need(term);
-    if (w < nw) { name = p[0]; nw = need(p[0]); }                    // no room: the short form carries the label
-    const c = { ...p, at, w, name, need: nw, pos: at }; at += w; return c;
+    const w = p[2] / T * 100, term = p[3] || p[0], v = gib(p[2]);
+    const c = { ...p, at, w, v, term, short: p[0], needT: need(term, v), needS: need(p[0], v) };
+    at += w; return c;
   });
-  for (let i = 1; i < segs.length; ++i) segs[i].pos = Math.max(segs[i].pos, segs[i - 1].pos + segs[i - 1].need + 1);
-  let back = segs.length ? segs[segs.length - 1].pos + segs[segs.length - 1].need - 100 : 0;   // the row left the bar?
-  for (let i = segs.length - 1; i > 0 && back > 0; --i) {                                       // slide it back as
-    segs[i].pos -= back;                                                                        // one unit, pack
-    back = Math.max(0, segs[i - 1].pos + segs[i - 1].need + 1 - segs[i].pos);                  // against the left edge
+  const all = segs.slice();   // the bar keeps every slice; only a label that cannot sit inside leaves the row
+  // a label slides right just far enough to clear its neighbour and stays at its slice's start when the
+  // room is there; a term that would overrun the bar falls back to the short form at the same start; a
+  // label that still cannot fit inside the bar leaves the row - its slice keeps the title, so the figure
+  // stays one hover away - and the row is re-placed until clean
+  const place = () => {
+    let prevEnd = 0;
+    for (const c of segs) {
+      c.pos = Math.max(c.at, prevEnd);
+      c.need = c.needT; c.name = c.term;
+      if (c.w < c.needT && c.short !== c.term) { c.need = c.needS; c.name = c.short; }   // slice narrower than the term
+      if (c.pos + c.need > 100 && c.short !== c.term) { c.need = c.needS; c.name = c.short; }
+      prevEnd = c.pos + c.need + 0.8;                                                   // a breath between labels
+    }
+    // the tail slice ends at the bar's edge: its label right-anchors there, under the tail's free
+    // space, and claims that end first - a neighbour that cannot clear it leaves the row
+    const last = segs[segs.length - 1];
+    if (last && last.at + last.w >= 99.9) last.pos = Math.min(last.pos, 100 - last.need);
+    // a label that lands on the next one tries its own slice's right edge, then the gap just before
+    // that label, then the same two places in the short form, before it gives up the row
+    for (let i = 0; i + 1 < segs.length; ++i) {
+      const c = segs[i];
+      if (c.pos + c.need + 0.8 > segs[i + 1].pos) {
+        const lower = i ? segs[i - 1].pos + segs[i - 1].need : 0;
+        const forms = [[c.need, c.name]];
+        if (c.short !== c.name) forms.push([c.needS, c.short]);
+        for (const [d, nm] of forms) {
+          let done = false;
+          for (const p of [c.at + c.w - d, segs[i + 1].pos - d - 0.8])
+            if (p >= lower && p + d + 0.8 <= segs[i + 1].pos) { c.pos = p; c.need = d; c.name = nm; done = true; break; }
+          if (done) break;
+        }
+      }
+    }
+  };
+  place();
+  for (;;) {
+    let bad = -1;
+    for (let i = 0; i < segs.length; ++i) {
+      if (segs[i].pos + segs[i].need > 100) { bad = i; break; }
+      if (i + 1 < segs.length && segs[i].pos + segs[i].need > segs[i + 1].pos) { bad = i; break; }
+    }
+    if (bad < 0 || !segs.length) break;
+    segs.splice(bad, 1);
+    place();
   }
-  if (segs.length && back > 0) segs[0].pos = Math.max(0, segs[0].pos - back);
   const title = c => esc(BTI18N.t('hardware.segmentTitle', { name: c[3] || c[0], gib: gib(c[2]) }));
-  return `<div class="lbar"><div class="sbar">${segs.map(c => `<i style="width:${c.w.toFixed(2)}%;background:${c[1]}" title="${title(c)}"></i>`).join("")}</div>`
+  return `<div class="lbar"><div class="sbar">${all.map(c => `<i style="width:${c.w.toFixed(2)}%;background:${c[1]}" title="${title(c)}"></i>`).join("")}</div>`
     + `<div class="lb">${segs.map(c => `<span style="left:${c.pos.toFixed(2)}%" title="${title(c)}"><em>${esc(c.name)}</em><b>${gib(c[2])}</b></span>`).join("")}</div></div>`;
 }
 // the expert slots, the KV cache (when the engine says), the card's fixed weights (when it counts them) and the rest
@@ -1098,9 +1216,12 @@ function gpuDetail(g) {
     when(held, [esc(BTI18N.t('hardware.expertsHeld')), fmt(held)]), when(thr, [esc(BTI18N.t('hardware.throttling')), thr || esc(BTI18N.t('hardware.throttleNone'))])]);
 }
 function gpuRich(g, h, name, cls) {
+  // the label row reserves in percentages, so it needs the bar's real width: the previous frame's is a
+  // measurement, the guess only serves the first draw before any bar exists
+  const prevVb = [...$("#p-hw").querySelectorAll(".gpu .vb")][g.index];
   return `<div class="gpu ${cls}"><div class="gh"><span class="gn">${esc(name)}</span><span class="gm">${gpuMeta(g)}</span></div>`
-    + `<div class="gch3">${sbLoad(tail(h.util), g.util)}${sbPower(tail(h.power), g.power, g.power_limit)}${sbTemp(tail(h.temp), g.temp)}</div>`
-    + `<section class="vb"><h4>${esc(BTI18N.t('hardware.vram'))} <span>${gib(g.mem_used)} / ${gib(g.mem_total)} GiB</span></h4>${vramSplit(g, cls === "one" ? 960 : 455)}</section>${gpuDetail(g)}</div>`;
+    + `<div class="gch3">${sbLoad(tail(h.util), g.util, undefined, g.index + ":util")}${sbPower(tail(h.power), g.power, g.power_limit, g.index + ":power")}${sbTemp(tail(h.temp), g.temp, g.index + ":temp")}</div>`
+    + `<section class="vb"><h4>${esc(BTI18N.t('hardware.vram'))} <span>${gib(g.mem_used)} / ${gib(g.mem_total)} GiB</span></h4>${vramSplit(g, prevVb ? prevVb.clientWidth : (cls === "one" ? 960 : 455))}</section>${gpuDetail(g)}</div>`;
 }
 function gpuFoot(g) {
   const sm = g.sm_clock, h2d = g.h2d_gbps, held = g.expert_slots;
@@ -1108,6 +1229,7 @@ function gpuFoot(g) {
 }
 function drawHw(hw, st, hist, eng) {
   gid = 0;
+  hwSeries.clear();
   const G = hw.gpus || [], H = Object.fromEntries((hist.gpus || []).map(x => [x.index, x]));
   const named = Object.fromEntries((st.gpus || []).map(g => [g.index, shortGpu(g.name)]));
   const title = g => `GPU ${g.index} · ${named[g.index] || "GPU"}`;
@@ -1121,22 +1243,26 @@ function drawHw(hw, st, hist, eng) {
   // separate reading that shows as a stat cell. While the kernel sample is missing its bytes sit in a lump still
   // named "Other" (an engine-side roll keeps it honest)
   const kr = R && R.kernel > 0, ap = R && (R.apps != null ? R.apps : R.other);
+  const rams = [...$("#p-hw").querySelectorAll(".hw-s .lbar")];
+  const prevRam = rams.length ? rams[rams.length - 1] : null;
   const ram = R ? labelledBar([[esc(BTI18N.t('hardware.experts')), "var(--t-cpu)", R.experts],
     kr ? [esc(BTI18N.t('hardware.kernelShort')), "var(--fg-2)", R.kernel, esc(BTI18N.t('hardware.kernel'))] : null,
     [esc(kr ? BTI18N.t('hardware.appsShort') : BTI18N.t('hardware.other')), "var(--raised)", ap, kr ? esc(BTI18N.t('hardware.processes')) : null],
-    [esc(BTI18N.t('hardware.available')), "var(--basalt-800)", T - hw.ram_used]].filter(Boolean), T, 340)
+    [esc(BTI18N.t('hardware.available')), "var(--basalt-800)", T - hw.ram_used]].filter(Boolean), T, prevRam ? prevRam.clientWidth : 340)
     : bar(num(hw.ram_total) ? hw.ram_used / T : 0);
-  const disk = dh ? `<div class="dsk">${spark(tail(dh), nice(Math.max(10, ...dh.filter(num))))}</div>` : "<span></span>";
+  const diskCell = `${num(hw.disk_read_mb) ? hw.disk_read_mb.toFixed(1) : "-"} <span class="u">MB/s</span>`;
+  const disk = dh ? `<div class="dsk">${spark(tail(dh), nice(Math.max(10, ...dh.filter(num))), "disk")}</div>` : "<span></span>";
   const held = num(eng.expert_slots) && num(eng.expert_total) && eng.expert_total > 0 ? `${fmt(eng.expert_slots)} <span class="u">of ${fmt(eng.expert_total)}</span>` : null;
   // four blocks spread over the column's height, so a block without its pending rows leaves no hole
   const sys = `<div class="blk"><h4 title="${esc(st.cpu_name || "")}">${esc(shortCpu(st.cpu_name) || "CPU")} <span>${num(hw.cpu) ? `${Math.round(hw.cpu)}%` : ""}</span></h4>${ccd}</div>`
     + `<div class="blk"><h4>RAM <span>${gib(hw.ram_used)} / ${gib(hw.ram_total)} GiB</span></h4>${ram}</div>`
-    + `<div class="blk"><div class="srow"><span>${esc(BTI18N.t('hardware.read'))}</span>${disk}<b>${num(hw.disk_read_mb) ? hw.disk_read_mb.toFixed(1) : "-"} <span class="u">MB/s</span></b></div></div>`
+    + `<div class="blk"><div class="srow"><span>${esc(BTI18N.t('hardware.read'))}</span>${disk}<b>${diskCell}</b></div></div>`
     + cells([R ? [esc(BTI18N.t('hardware.pageCache')), `${gib(R.page_cache)} <span class="u">GiB</span>`] : null,
       when(bw, [esc(BTI18N.t('hardware.ramBandwidth')), `${bw} <span class="u">GB/s</span>`]), held ? [esc(BTI18N.t('hardware.expertsInVram')), held, BTI18N.t('hardware.expertsHeldInVram')] : null, [esc(BTI18N.t('hardware.uptime')), esc(uptime())],
       [esc(BTI18N.t('hardware.driver')), st.driver ? `${esc(st.driver)} <span class="u">CUDA ${esc(st.cuda || "-")}</span>` : "-"],
       eng.version ? ["Basalt", `${esc(eng.version)}${commit ? ` <span class="u">${esc(commit)}</span>` : ""}`] : null]);
   html($("#p-hw"), `<div class="hw"><div class="hw-g">${gpus}</div><div class="hw-s">${sys}</div></div>`);
+  bindHw();
 }
 
 /* ---- the no-model screen saver: a field of basalt column tops seen from above, on its own. A soft band of light crosses it every ~40 s,
@@ -1221,6 +1347,7 @@ function draw() {
   drawTabs(live, reqs, slots, total, (M.hardware || {}).gpus || []);
   // only the open pane is drawn; the others are drawn when opened
   if (tab === "req") drawReq(live, reqs, total);
+  else if (tab === "stats") drawStats(live, reqs);
   else if (tab === "slots") drawSlots(slots, slots.map((_, k) => tail((hist.slot_tok_s || [])[k])), reqs, total);
   else if (tab === "hw") drawHw(M.hardware || {}, M.hardware_static || {}, hist, eng);
 }
