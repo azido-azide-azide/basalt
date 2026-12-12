@@ -102,6 +102,7 @@ window.BASALT_LOCALES.en = {
   "hardware.memoryClock": "Memory clock",
   "hardware.pcieLink": "PCIe link",
   "hardware.measuredHostToDevice": "Measured host-to-device bandwidth",
+  "hardware.pcie": "PCIe",
   "hardware.trafficIn": "Traffic in",
   "hardware.trafficOut": "Traffic out",
   "hardware.expertsHeld": "Experts held",

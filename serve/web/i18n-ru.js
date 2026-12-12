@@ -102,6 +102,7 @@ window.BASALT_LOCALES.ru = {
   "hardware.memoryClock": "Частота памяти",
   "hardware.pcieLink": "Линия PCIe",
   "hardware.measuredHostToDevice": "Измеренная пропускная способность хост → устройство",
+  "hardware.pcie": "PCIe",
   "hardware.trafficIn": "Трафик входящий",
   "hardware.trafficOut": "Трафик исходящий",
   "hardware.expertsHeld": "Экспертов в VRAM",
