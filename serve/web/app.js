@@ -1226,8 +1226,8 @@ function gpuRich(g, h, name, cls) {
   // the label row reserves in percentages, so it needs the bar's real width: the previous frame's is a
   // measurement, the guess only serves the first draw before any bar exists
   const prevVb = [...$("#p-hw").querySelectorAll(".gpu .vb")][g.index];
-  return `<div class="gpu ${cls}"><div class="gh"><span class="gn">${esc(name)}</span><span class="gm">${gpuMeta(g)}</span></div>`
-    + `<div class="gch3">${sbLoad(tail(h.util), g.util, undefined, g.index + ":util")}${sbPower(tail(h.power), g.power, g.power_limit, g.index + ":power")}${sbTemp(tail(h.temp), g.temp, g.index + ":temp")}</div>`
+  return `<div class="gpu ${cls}"><div class="ghc"><div class="gh"><span class="gn">${esc(name)}</span><span class="gm">${gpuMeta(g)}</span></div>`
+    + `<div class="gch3">${sbLoad(tail(h.util), g.util, undefined, g.index + ":util")}${sbPower(tail(h.power), g.power, g.power_limit, g.index + ":power")}${sbTemp(tail(h.temp), g.temp, g.index + ":temp")}</div></div>`
     + `<section class="vb"><h4>${esc(BTI18N.t('hardware.vram'))} <span>${gib(g.mem_used)} / ${gib(g.mem_total)} GiB</span></h4>${vramSplit(g, prevVb ? prevVb.clientWidth : (cls === "one" ? 960 : 455))}</section>`
     + `<div class="srow"><span title="${esc(BTI18N.t('hardware.trafficIn'))} / ${esc(BTI18N.t('hardware.trafficOut'))}">${esc(BTI18N.t('hardware.pcie'))}</span><div class="dsk">${spark2(tail(h.pcie_rx_mb), tail(h.pcie_tx_mb), nice(Math.max(40, ...tail(h.pcie_rx_mb).filter(num), ...tail(h.pcie_tx_mb).filter(num))))}</div><b>${mb(g.pcie_rx_mb)} / ${mb(g.pcie_tx_mb)}</b></div>`
     + `${gpuDetail(g)}</div>`;
