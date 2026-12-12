@@ -1240,6 +1240,12 @@ function vramSplit(g, px) {
   return labelledBar(parts, T, px);
 }
 const mb = v => num(v) ? v >= 1000 ? `${(v / 1000).toFixed(1)} GB/s` : `${Math.round(v)} MB/s` : "-";
+// the same figure as a pair with the unit in the darker .u span, the way every other row's
+// resting cell carries it; the hover overlay stays uniform like on every other row
+const mbPair = (a, b) => {
+  const one = v => !num(v) ? "-" : v >= 1000 ? `${(v / 1000).toFixed(1)} <span class="u">GB/s</span>` : `${Math.round(v)} <span class="u">MB/s</span>`;
+  return `${one(a)} / ${one(b)}`;
+};
 // stat cells: label above value, in a grid; a cell whose field is missing is left out
 const cells = rows => `<dl class="cells">${rows.filter(Boolean).map(r => `<div${r[2] ? ` title="${esc(r[2])}"` : ""}><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join("")}</dl>`;
 const when = (v, row) => v == null ? null : row;
@@ -1258,7 +1264,7 @@ function gpuRich(g, h, name, cls) {
   return `<div class="gpu ${cls}"><div class="ghc"><div class="gh"><span class="gn">${esc(name)}</span><span class="gm">${gpuMeta(g)}</span></div>`
     + `<div class="gch3">${sbLoad(tail(h.util), g.util, undefined, g.index + ":util")}${sbPower(tail(h.power), g.power, g.power_limit, g.index + ":power")}${sbTemp(tail(h.temp), g.temp, g.index + ":temp")}</div></div>`
     + `<section class="vb"><h4>${esc(BTI18N.t('hardware.vram'))} <span>${gib(g.mem_used)} / ${gib(g.mem_total)} GiB</span></h4>${vramSplit(g, prevVb ? prevVb.clientWidth : (cls === "one" ? 960 : 455))}</section>`
-    + `<div class="srow"><span title="${esc(BTI18N.t('hardware.trafficIn'))} / ${esc(BTI18N.t('hardware.trafficOut'))}">${esc(BTI18N.t('hardware.pcie'))}</span><div class="dsk">${spark2(tail(h.pcie_rx_mb), tail(h.pcie_tx_mb), nice(Math.max(40, ...tail(h.pcie_rx_mb).filter(num), ...tail(h.pcie_tx_mb).filter(num))), g.index + ":pcie")}</div><b>${mb(g.pcie_rx_mb)} / ${mb(g.pcie_tx_mb)}</b></div>`
+    + `<div class="srow"><span title="${esc(BTI18N.t('hardware.trafficIn'))} / ${esc(BTI18N.t('hardware.trafficOut'))}">${esc(BTI18N.t('hardware.pcie'))}</span><div class="dsk">${spark2(tail(h.pcie_rx_mb), tail(h.pcie_tx_mb), nice(Math.max(40, ...tail(h.pcie_rx_mb).filter(num), ...tail(h.pcie_tx_mb).filter(num))), g.index + ":pcie")}</div><b>${mbPair(g.pcie_rx_mb, g.pcie_tx_mb)}</b></div>`
     + `${gpuDetail(g)}</div>`;
 }
 function gpuFoot(g) {
