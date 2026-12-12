@@ -1097,7 +1097,12 @@ function sessionList(t) {
       + kv(esc(BTI18N.t('requests.uptime')), esc(uptime())) : kv(esc(BTI18N.t('requests.requestsServed')), "-")) + `</dl>`;
 }
 function drawReq(live, reqs, total) {
+  // the pane is replaced whenever a digit changes (the queue's wait timer), so the scroll of the requests
+  // column rides along instead of snapping back to the top
+  const rqMain = $("#p-req").querySelector(".rq-main"), sy = rqMain ? rqMain.scrollTop : 0, sx = rqMain ? rqMain.scrollLeft : 0;
   html($("#p-req"), `<div class="rq"><div class="rq-main"><h3>${esc(BTI18N.t('requests.queue'))}</h3>${queuePane(live)}<h3>${esc(BTI18N.t('requests.recentRequests'))}</h3>${requestsPane(live, reqs, total > 1)}</div></div>`);
+  const rqAfter = $("#p-req").querySelector(".rq-main");
+  if (rqAfter && (rqAfter.scrollTop !== sy || rqAfter.scrollLeft !== sx)) { rqAfter.scrollTop = sy; rqAfter.scrollLeft = sx; }
 }
 // Stats: the tokens of the recent requests, the last request with the best since the server started, and the totals
 function drawStats(live, reqs) {
