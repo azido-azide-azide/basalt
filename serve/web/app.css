@@ -381,6 +381,7 @@ tr.live td { color: var(--accent); }
 .gpus.n1 .gpu > .sb-met { max-width: calc((100% - 96px) / 3); }
 .gpus.n1 .gch { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 48px; }
 .gpu { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.ghc { display: flex; flex-direction: column; gap: 12px; min-width: 0; }   /* header + chart row stay one stacked block inside the card */
 .gh { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; white-space: nowrap; }
 .gn { font: 500 var(--fs-ui)/1 var(--font-sans); overflow: hidden; text-overflow: ellipsis; }
 .gm { font: 400 var(--fs-meta)/1 var(--font-mono); color: var(--fg-3); }
@@ -516,7 +517,7 @@ table.mini td { padding: 4px 8px 4px 0; line-height: 16px; border-top: 1px solid
   .hw:has(.gpus.rich) .hw-s > .blk:nth-child(1) { grid-row: 1; }
   .hw:has(.gpus.rich) .hw-s > .blk:nth-child(2) { grid-row: 2; }
   .hw:has(.gpus.rich) .hw-s > .blk:nth-child(3) { grid-row: 3; }
-  .hw:has(.gpus.rich) .gh, .hw:has(.gpus.rich) .gch3 { grid-row: 1; }
+  .hw:has(.gpus.rich) .ghc { grid-row: 1; }
   .hw:has(.gpus.rich) .vb { grid-row: 2; }
   .hw:has(.gpus.rich) .srow { grid-row: 3; }
   .hw:has(.gpus.rich) .cells { grid-row: 4; }
