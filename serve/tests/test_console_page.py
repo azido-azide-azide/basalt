@@ -667,7 +667,7 @@ vm.runInNewContext(fs.readFileSync(process.argv.slice(2).find(p => p.endsWith("a
   setTab("hw");
   const GiB = 1024 ** 3;
   drawHw({ gpus: [], cpu: 25, cpu_ccd: [42.4, null, 0], ram_used: 60 * GiB, ram_total: 64 * GiB,
-    ram_parts: { experts: 20 * GiB, other: 40 * GiB, page_cache: 16 * GiB } }, { gpus: [], cpu_name: "Test" }, { gpus: [] }, {});
+    ram_parts: { experts: 20 * GiB, ngram: 4 * GiB, other: 40 * GiB, page_cache: 16 * GiB } }, { gpus: [], cpu_name: "Test" }, { gpus: [] }, {});
   globalThis.out = { tab, apiKey: apiKey(), hwHtml: $("#p-hw").innerHTML };`, ctx);
 process.stdout.write(JSON.stringify(ctx.out));
 """
@@ -687,5 +687,5 @@ process.stdout.write(JSON.stringify(ctx.out));
         self.assertIn("<b>0%</b>", o["hwHtml"])
         # a full-term bar titles each segment twice: its swatch and the label row under it
         self.assertEqual(list(dict.fromkeys(re.findall(r'title="([^"]+ [\d.]+ GiB)"', o["hwHtml"]))),
-                         ["Experts 20.0 GiB", "Other 40.0 GiB", "Available 4.0 GiB"])
+                         ["Experts 20.0 GiB", "N-gram table 4.0 GiB", "Other 40.0 GiB", "Available 4.0 GiB"])
         self.assertIn("<dt>Page cache</dt><dd>16.0", o["hwHtml"])

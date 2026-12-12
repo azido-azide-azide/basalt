@@ -341,6 +341,8 @@ window.BASALT_LOCALES.ru = {
   "hardware.weightsShort": "Веса",
   "hardware.kernel": "Ядро",
   "hardware.kernelShort": "Ядро",
+  "hardware.ngram": "N-грамм таблица",
+  "hardware.ngramShort": "N-грамм",
   "hardware.appsShort": "Прил",
   "hardware.processes": "Процессы",
   "hardware.cudaContext": "Контекст CUDA",

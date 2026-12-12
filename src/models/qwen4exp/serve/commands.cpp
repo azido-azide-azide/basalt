@@ -3,6 +3,7 @@
 #include "basalt/program/qwen_forms.hpp"
 #include "models/qwen4exp/adapter.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
+#include "basalt/models/qwen4exp/kernels/ngram.hpp"
 #include "session.hpp"
 #include "basalt/model/batch_check.hpp"
 #include "basalt/vision/ffmpeg_api.hpp"
@@ -241,7 +242,7 @@ std::string Engine::info_words() {
                   "vram_free_mib=%lld cvec=%s arena_mib=%lld pool_workers=%d pcie_frac=%.2f "
                   "conversation_cache_mib=%lld conversation_cache_slots=%d "
                   "conversation_cache_min_free_mib=%lld conversation_cache_min_tokens=%d tail_role_token=%lld vram_elastic=%d "
-                  "ram_experts_mib=%lld ",
+                  "ram_experts_mib=%lld ram_ngram_mib=%lld ",
                   o.kv.c_str(),
                   (long long) (g.n_qsa_layers() > 0 && ss.qsa_states[ss.qsa_primary()].kv_mode == 1
                                    ? ss.qsa_states[ss.qsa_primary()].n_slots * 4 : 0),
@@ -256,7 +257,9 @@ std::string Engine::info_words() {
                   o.vram_elastic && xcache.segmented() ? 1 : 0,
                   // the experts held in RAM: the pinned copy, or the arena of all of them; none when the file's pages are read
                   (long long) ((srcp == &src ? (src.complement_ready() ? src.resident_bytes() : 0)
-                                             : basalt::kernels::cpu::expert_layout().total) >> 20));
+                                             : basalt::kernels::cpu::expert_layout().total) >> 20),
+                  // the n-gram table held in RAM (--ple-io ram); 0 when it lives on the SSD
+                  (long long) (ple_table.ram_bytes() >> 20));
     return line + kv_room_info;
 }
 

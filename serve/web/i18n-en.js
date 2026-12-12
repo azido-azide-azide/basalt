@@ -344,6 +344,8 @@ window.BASALT_LOCALES.en = {
   "hardware.weightsShort": "Wts",
   "hardware.kernel": "Kernel",
   "hardware.kernelShort": "Kern",
+  "hardware.ngram": "N-gram table",
+  "hardware.ngramShort": "N-gram",
   "hardware.appsShort": "Apps",
   "hardware.processes": "Processes",
   "hardware.cudaContext": "CUDA context",

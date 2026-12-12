@@ -207,15 +207,17 @@ class Hardware(unittest.TestCase):
         now = {"gpus": [{"index": 0, "mem_used": 30 << 30}, {"index": 1, "mem_used": 12 << 30}], "cpu_cores": [10.0, 30.0, 50.0, 50.0], "ram_used": 100 << 30,
                "ram_cached": 20 << 30, "ram_kernel": 4 << 30}
         static = {"gpus": [{"index": 0, "bus": "0000:01:00.0"}, {"index": 1, "bus": "00000000:08:00.0"}]}
-        hw = hardware_view(now, static, {"ram_experts_mib": 60 << 10}, cards, l3)
+        hw = hardware_view(now, static, {"ram_experts_mib": 60 << 10, "ram_ngram_mib": 2048}, cards, l3)
         self.assertEqual([(g["expert_slots"], g["h2d_gbps"]) for g in hw["gpus"]], [(9052, 52.1), (5497, None)])
         self.assertEqual([g["vram_parts"] for g in hw["gpus"]], [{"experts": 20 << 30, "kv": None, "weights": 8 << 30,
                                                                   "other": 2 << 30},
                                                                  {"experts": 10 << 30, "kv": 0, "weights": 0,
                                                                   "other": 2 << 30}])
         self.assertEqual(hw["cpu_ccd"], [20.0, 50.0])
-        self.assertEqual(hw["ram_parts"], {"experts": 60 << 30, "page_cache": 20 << 30, "kernel": 4 << 30,
-                           "apps": 36 << 30, "other": 40 << 30})
+        self.assertEqual(hw["ram_parts"], {"experts": 60 << 30, "ngram": 2 << 30, "page_cache": 20 << 30, "kernel": 4 << 30,
+                           "apps": 34 << 30, "other": 38 << 30})
+        no_table = hardware_view(now, static, {"ram_experts_mib": 60 << 10}, cards, l3)["ram_parts"]
+        self.assertEqual((no_table["ngram"], no_table["apps"]), (0, 36 << 30))   # the word missing: the table is on the SSD
         self.assertNotIn("cpu_cores", hw)
         bare = hardware_view({"gpus": [{"index": 0}], "ram_used": 1, "ram_cached": None}, {}, {}, {}, [])
         self.assertEqual((bare["cpu_ccd"], bare["ram_parts"], bare["gpus"][0]["expert_slots"]), (None, None, None))

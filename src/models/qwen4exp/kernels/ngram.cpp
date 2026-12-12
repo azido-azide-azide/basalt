@@ -460,6 +460,7 @@ void PleTable::close() {
 bool PleTable::is_open() const { return impl_->data != nullptr || impl_->reader.is_open(); }
 bool PleTable::locked() const { return impl_->locked; }
 bool PleTable::ram_staged() const { return impl_->ram.data() != nullptr; }
+uint64_t PleTable::ram_bytes() const { return impl_->ram.data() != nullptr ? impl_->ram.bytes() : 0; }
 const char* PleTable::format() const {
     return impl_->fmt == PleFormat::EXL3 ? ggml_type_name((uint32_t) (PLE_EXL3_TYPE_BASE + impl_->exl3_k))
          : impl_->fmt == PleFormat::Q8_0 ? "Q8_0" : impl_->fmt == PleFormat::Q5_0 ? "Q5_0"

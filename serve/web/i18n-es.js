@@ -344,6 +344,8 @@ window.BASALT_LOCALES.es = {
   "hardware.weightsShort": "Pso",
   "hardware.kernel": "Núcleo",
   "hardware.kernelShort": "Nuc",
+  "hardware.ngram": "Tabla de n-gramas",
+  "hardware.ngramShort": "N-gramas",
   "hardware.appsShort": "Apps",
   "hardware.processes": "Procesos",
   "hardware.cudaContext": "Contexto de CUDA",

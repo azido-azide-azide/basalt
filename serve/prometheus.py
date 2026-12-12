@@ -404,7 +404,7 @@ def render_prometheus(entries: list[tuple[dict, dict]]) -> str:
             if ram_parts is None or (rp.get("experts") or 0) > (ram_parts.get("experts") or 0):
                 ram_parts = rp
     if isinstance(ram_parts, dict):
-        for part in ("experts", "page_cache", "other"):
+        for part in ("experts", "ngram", "page_cache", "other"):
             if ram_parts.get(part) is not None:
                 b.add("basalt_ram_part_bytes", "gauge",
                       "Host RAM breakdown in bytes by part.", [("part", part)], int(ram_parts[part]))
