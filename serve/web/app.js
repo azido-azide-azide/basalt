@@ -1168,13 +1168,14 @@ function labelledBar(parts, T, px) {
   // character and the 12px value ~7.8px on this stack's font, so the reservation covers the wider
   // of the two lines, plus 2px of slack
   const need = (w, v) => (Math.max(w.length * 7.1, v.length * 7.8) + 2) / px * 100;
+  const live = parts.filter(p => num(p[2]) && p[2] > 0);   // an empty slice has nothing to label: it leaves the row whole
   let at = 0;
-  const segs = parts.map(p => {
+  const segs = live.map((p, i) => {
     const w = p[2] / T * 100, term = p[3] || p[0], v = gib(p[2]);
     const c = { ...p, at, w, v, term, short: p[0], needT: need(term, v), needS: need(p[0], v) };
     at += w; return c;
   });
-  const all = segs.slice();   // the bar keeps every slice; only a label that cannot sit inside leaves the row
+  const all = segs.slice();   // the bar keeps every labelled slice; a label that cannot sit inside leaves the row
   // a label slides right just far enough to clear its neighbour and stays at its slice's start when the
   // room is there; a term that would overrun the bar falls back to the short form at the same start; a
   // label that still cannot fit inside the bar leaves the row - its slice keeps the title, so the figure
@@ -1188,10 +1189,12 @@ function labelledBar(parts, T, px) {
       if (c.pos + c.need > 100 && c.short !== c.term) { c.need = c.needS; c.name = c.short; }
       prevEnd = c.pos + c.need + 0.8;                                                   // a breath between labels
     }
-    // the tail slice ends at the bar's edge: its label right-anchors there, under the tail's free
-    // space, and claims that end first - a neighbour that cannot clear it leaves the row
+    // the tail slice (Free / Available) ends at the bar's edge: its label right-anchors there, flush with
+    // the bar's right edge under the tail's free space, and claims that end first - a neighbour that
+    // cannot clear it leaves the row
     const last = segs[segs.length - 1];
-    if (last && last.at + last.w >= 99.9) last.pos = Math.min(last.pos, 100 - last.need);
+    if (last) last.tail = last.at + last.w >= 99.9;   // the slice that ends at the bar's edge wears the tail label
+    if (last && last.tail) last.pos = Math.min(last.pos, 100 - last.need);
     // a label that lands on the next one tries its own slice's right edge, then the gap just before
     // that label, then the same two places in the short form, before it gives up the row
     for (let i = 0; i + 1 < segs.length; ++i) {
@@ -1222,7 +1225,7 @@ function labelledBar(parts, T, px) {
   }
   const title = c => esc(BTI18N.t('hardware.segmentTitle', { name: c[3] || c[0], gib: gib(c[2]) }));
   return `<div class="lbar"><div class="sbar">${all.map(c => `<i style="width:${c.w.toFixed(2)}%;background:${c[1]}" title="${title(c)}"></i>`).join("")}</div>`
-    + `<div class="lb">${segs.map(c => `<span style="left:${c.pos.toFixed(2)}%" title="${title(c)}"><em>${esc(c.name)}</em><b>${gib(c[2])}</b></span>`).join("")}</div></div>`;
+    + `<div class="lb">${segs.map(c => `<span style="${c.tail ? "right:0" : `left:${c.pos.toFixed(2)}%`}" title="${title(c)}"><em>${esc(c.name)}</em><b>${gib(c[2])}</b></span>`).join("")}</div></div>`;
 }
 // the expert slots, the KV cache (when the engine says), the card's fixed weights (when it counts them) and the rest
 // in use: the CUDA context and workspaces. Without a weight count the engine's own bytes stay under the "Other" name.
