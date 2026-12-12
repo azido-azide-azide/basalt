@@ -116,7 +116,6 @@ window.BASALT_LOCALES.zh = {
   "hardware.ramBandwidth": "内存带宽",
   "hardware.expertsInVram": "显存中的专家",
   "hardware.expertsHeldInVram": "显存槽中持有的专家",
-  "hardware.uptime": "运行时长",
   "hardware.driver": "驱动",
   "ui.loaded": "已加载",
   "ui.load": "加载",

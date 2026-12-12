@@ -116,7 +116,6 @@ window.BASALT_LOCALES.en = {
   "hardware.ramBandwidth": "RAM bandwidth",
   "hardware.expertsInVram": "Experts in VRAM",
   "hardware.expertsHeldInVram": "Experts held in VRAM slots",
-  "hardware.uptime": "Uptime",
   "hardware.driver": "Driver",
   "ui.loaded": "Loaded",
   "ui.load": "Load",
