@@ -116,7 +116,6 @@ window.BASALT_LOCALES.es = {
   "hardware.ramBandwidth": "Ancho banda RAM",
   "hardware.expertsInVram": "Expertos en VRAM",
   "hardware.expertsHeldInVram": "Expertos en ranuras de VRAM",
-  "hardware.uptime": "Tiempo activo",
   "hardware.driver": "Driver",
   "ui.loaded": "Cargado",
   "ui.load": "Cargar",
