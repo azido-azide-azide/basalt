@@ -218,6 +218,9 @@ class Hardware(unittest.TestCase):
                            "apps": 34 << 30, "other": 38 << 30})
         no_table = hardware_view(now, static, {"ram_experts_mib": 60 << 10}, cards, l3)["ram_parts"]
         self.assertEqual((no_table["ngram"], no_table["apps"]), (0, 36 << 30))   # the word missing: the table is on the SSD
+        over = hardware_view(now, static, {"ram_experts_mib": 200 << 10, "ram_ngram_mib": 90 << 10}, cards, l3)["ram_parts"]
+        # claims overcounting "used": the table keeps its bytes, the experts give up the rest, nothing goes negative
+        self.assertEqual((over["ngram"], over["experts"], over["apps"]), (90 << 30, 6 << 30, 0))
         self.assertNotIn("cpu_cores", hw)
         bare = hardware_view({"gpus": [{"index": 0}], "ram_used": 1, "ram_cached": None}, {}, {}, {}, [])
         self.assertEqual((bare["cpu_ccd"], bare["ram_parts"], bare["gpus"][0]["expert_slots"]), (None, None, None))
