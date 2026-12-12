@@ -102,6 +102,7 @@ window.BASALT_LOCALES.zh = {
   "hardware.memoryClock": "显存时钟",
   "hardware.pcieLink": "PCIe 链路",
   "hardware.measuredHostToDevice": "实测主机到设备带宽",
+  "hardware.pcie": "PCIe",
   "hardware.trafficIn": "流入流量",
   "hardware.trafficOut": "流出流量",
   "hardware.expertsHeld": "持有专家",

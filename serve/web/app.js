@@ -77,6 +77,13 @@ function sbChart(a, lo, hi, accent, limit, key) {
     + segs.map(p => area(p, `url(#${id})`) + poly(p, `stroke="${accent ? "var(--accent)" : "var(--fg-2)"}" stroke-width="1.5"`)).join("")
     + `</svg></div>`;
 }
+function spark2(a, b, max) {   // two series on one axis: rx filled in the accent, tx in grey
+  const y = v => 100 - Math.min(v, max) / max * 96 - 2;
+  return `<div class="spark"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}`
+    + lines(a, y).map(p => area(p, "rgba(255,122,61,.10)") + poly(p, `stroke="var(--accent)" stroke-width="1.4"`)).join("")
+    + lines(b, y).map(p => poly(p, `stroke="var(--fg-2)" stroke-width="1.4"`)).join("")
+    + `</svg></div>`;
+}
 function spark(a, max, key) {
   const segs = lines(a, v => 100 - Math.min(v, max) / max * 96 - 2);
   if (key) hwSeries.set(key, { a, yf: v => 100 - Math.min(v, max) / max * 96 - 2, unit: " MB/s", dec: 1 });
@@ -1221,7 +1228,9 @@ function gpuRich(g, h, name, cls) {
   const prevVb = [...$("#p-hw").querySelectorAll(".gpu .vb")][g.index];
   return `<div class="gpu ${cls}"><div class="gh"><span class="gn">${esc(name)}</span><span class="gm">${gpuMeta(g)}</span></div>`
     + `<div class="gch3">${sbLoad(tail(h.util), g.util, undefined, g.index + ":util")}${sbPower(tail(h.power), g.power, g.power_limit, g.index + ":power")}${sbTemp(tail(h.temp), g.temp, g.index + ":temp")}</div>`
-    + `<section class="vb"><h4>${esc(BTI18N.t('hardware.vram'))} <span>${gib(g.mem_used)} / ${gib(g.mem_total)} GiB</span></h4>${vramSplit(g, prevVb ? prevVb.clientWidth : (cls === "one" ? 960 : 455))}</section>${gpuDetail(g)}</div>`;
+    + `<section class="vb"><h4>${esc(BTI18N.t('hardware.vram'))} <span>${gib(g.mem_used)} / ${gib(g.mem_total)} GiB</span></h4>${vramSplit(g, prevVb ? prevVb.clientWidth : (cls === "one" ? 960 : 455))}</section>`
+    + `<div class="srow"><span title="${esc(BTI18N.t('hardware.trafficIn'))} / ${esc(BTI18N.t('hardware.trafficOut'))}">${esc(BTI18N.t('hardware.pcie'))}</span><div class="dsk">${spark2(tail(h.pcie_rx_mb), tail(h.pcie_tx_mb), nice(Math.max(40, ...tail(h.pcie_rx_mb).filter(num), ...tail(h.pcie_tx_mb).filter(num))))}</div><b>${mb(g.pcie_rx_mb)} / ${mb(g.pcie_tx_mb)}</b></div>`
+    + `${gpuDetail(g)}</div>`;
 }
 function gpuFoot(g) {
   const sm = g.sm_clock, h2d = g.h2d_gbps, held = g.expert_slots;
