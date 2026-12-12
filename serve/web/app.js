@@ -1290,6 +1290,7 @@ function drawHw(hw, st, hist, eng) {
   const rams = [...$("#p-hw").querySelectorAll(".hw-s .lbar")];
   const prevRam = rams.length ? rams[rams.length - 1] : null;
   const ram = R ? labelledBar([[esc(BTI18N.t('hardware.experts')), "var(--t-cpu)", R.experts],
+    R.ngram > 0 ? [esc(BTI18N.t('hardware.ngramShort')), "var(--t-peer)", R.ngram, esc(BTI18N.t('hardware.ngram'))] : null,
     kr ? [esc(BTI18N.t('hardware.kernelShort')), "var(--fg-2)", R.kernel, esc(BTI18N.t('hardware.kernel'))] : null,
     [esc(kr ? BTI18N.t('hardware.appsShort') : BTI18N.t('hardware.other')), "var(--raised)", ap, kr ? esc(BTI18N.t('hardware.processes')) : null],
     [esc(BTI18N.t('hardware.available')), "var(--basalt-800)", T - hw.ram_used]].filter(Boolean), T, prevRam ? prevRam.clientWidth : 340)
