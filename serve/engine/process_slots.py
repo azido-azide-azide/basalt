@@ -370,7 +370,13 @@ class EngineSlots:
             return bool(cancelled and b < len(cancelled) and cancelled[b])
 
         def held_prefix(b):
+            # all of what the slot holds, or nothing: a prompt that shares a head with a longer idle conversation would
+            # read a few tokens less and cost that conversation its K/V, so the slot holding nothing goes first.
+            # One exception the fork adds back: a prompt a slot holds in full (an identical resend, m == size) is the
+            # strongest match, not no match - without it a resent chat leaves the slot that holds it and reads cold.
             m = meet[b]
+            if size and m == size:
+                return m
             own_turn = b in turns and session is not None and self.slot_owner.get(b) == session
             return m if 0 < m < size and (m >= self.slot_held[b] or own_turn) else 0
 
