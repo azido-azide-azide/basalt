@@ -2429,6 +2429,11 @@ add_executable(loader_test tests/core/loader_test.cpp)
 target_link_libraries(loader_test PRIVATE core ${_gpu_runtime_target})
 basalt_embed_manifest(loader_test)
 basalt_cpu_test(NAME loader_test COMMAND loader_test)
+add_executable(row_slice_sizing_test tests/core/row_slice_sizing_test.cpp)
+target_link_libraries(row_slice_sizing_test PRIVATE core)
+target_include_directories(row_slice_sizing_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+basalt_cpu_test(NAME row_slice_sizing_test COMMAND row_slice_sizing_test)
+set_tests_properties(row_slice_sizing_test PROPERTIES TIMEOUT 60)
 add_executable(load_progress_tests
   tests/core/load_progress_suite_main.cpp
   tests/core/load_progress_test.cpp
