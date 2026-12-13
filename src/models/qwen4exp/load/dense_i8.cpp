@@ -433,7 +433,7 @@ bool tp2_shard_native(basalt::core::WeightTable& wt, const basalt::core::ModelGe
                 out_sub = gdn_runs_len(runs);
                 break;
             case DenseI8::ShardKind::RowHalf:
-                runs = GdnRun{rank * (out / 2), out / 2};
+                runs.push_back(GdnRun{rank * (out / 2), out / 2});
                 in_sub = in;
                 out_sub = out / 2;
                 break;
@@ -453,7 +453,7 @@ bool tp2_shard_native(basalt::core::WeightTable& wt, const basalt::core::ModelGe
                     err = "tp2_shard_native: " + name + " columns do not divide into 256-blocks";
                     return false;
                 }
-                runs = GdnRun{rank * (in / 2), in / 2};
+                runs.push_back(GdnRun{rank * (in / 2), in / 2});
                 in_sub = in / 2;
                 out_sub = out;
                 columns = true;
