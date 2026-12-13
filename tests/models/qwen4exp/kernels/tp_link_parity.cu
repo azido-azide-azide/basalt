@@ -33,7 +33,7 @@ static bool run_case(TpLink link, uint64_t n_elems, uint64_t cap, const char* wh
     fill(b, 6789u);
     TpSync pair[2];
     std::string err;
-    if (!tp_sync_alloc(pair, 0, 1, cap, link, err)) {
+    if (!tp_sync_alloc(pair, 0, 1, cap, 0, link, err)) {
         std::printf("FAIL %s: alloc: %s\n", what, err.c_str());
         return false;
     }
