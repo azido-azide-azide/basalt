@@ -21,7 +21,10 @@ const char* tp_link_name(TpLink link);
 /// TpLink::Host in one mapped pinned host region both cards address. The kernels are the same, only the addresses
 /// differ.
 struct TpSync {
-    static constexpr int kSlots = 4;   ///< the ring's slots: an epoch of ep uses slot ep & (kSlots - 1)
+    static constexpr int kSlots = 4;    ///< the ring's slots: an epoch of ep uses slot ep & (kSlots - 1)
+    static constexpr int kHeadMaxT = 16;   ///< window rows the LM-head hand-off covers
+    static constexpr int kHeadSub = 8;    ///< the vocab is spread over this many slices per row
+    static constexpr int kHeadMaxK = 64;   ///< top-k keys a slice's inbox holds
 
     int dev = -1;
     int peer_dev = -1;
@@ -37,6 +40,18 @@ struct TpSync {
     uint64_t* local_ready = nullptr;  ///< local VRAM [1], the multi-block kernel's broadcast flag
     float* my_recv_f32 = nullptr;     ///< [kSlots * max_f32_elems] (local VRAM under P2P, the host region under Host)
     float* peer_recv_f32 = nullptr;   ///< the peer's my_recv_f32
+    // The LM head's own epoch/signal pair, separate from the all-reduce's: rank 1 pushes its vocab slice's logits
+    // (or the sampler's top-k order keys) to rank 0, which merges and samples.  Present when the pair was allocated
+    // with an inbox of 65536 floats or more (the verifier's pair); null otherwise.
+    uint64_t* head_epoch = nullptr;      ///< local VRAM [1], bumped by the pushing kernel
+    uint64_t* head_sig = nullptr;        ///< [1] written by the peer (local VRAM under P2P, the host region under Host)
+    uint64_t* peer_head_sig = nullptr;   ///< the peer's head_sig
+    uint32_t* head_arrive = nullptr;     ///< local VRAM [1], the push grid's arrival counter
+    uint64_t* my_head_topk = nullptr;    ///< rank 0 only: [kSlots * kHeadMaxT * kHeadSub * kHeadMaxK] keys the peer pushes
+    uint64_t* peer_head_topk = nullptr;  ///< rank 1's view of rank 0's my_head_topk
+    uint64_t* head_r0_arg = nullptr;     ///< rank 0 only, local VRAM: [kHeadMaxT * kHeadSub] its own per-slice best keys
+    uint32_t* head_row_arr = nullptr;    ///< rank 0 only, local VRAM: [kHeadMaxT] the finish kernel's per-row arrivals
+
     uint32_t* h_abort = nullptr;      ///< mapped host [1], shared by both ranks: ends every wait of the pair
     uint32_t* h_timeout = nullptr;    ///< mapped host [1], shared: a wait gave up, the pair failed
 
@@ -70,5 +85,30 @@ inline uint64_t tp_piece_count(uint64_t n_elems, uint64_t cap) {
 /// by 4; more than the inbox holds goes in tp_piece_count() pieces, each its own epoch, in order. The sum is rank
 /// 0's partial plus rank 1's on BOTH ranks (IEEE addition commutes exactly, so both ranks hold the same bits).
 void tp_allreduce_f32(const float* in_local, float* out, uint64_t n_elems, const TpSync& sync, void* stream);
+
+// ---- the LM head's hand-off over the same link (tp_head.cu).  `sync` must carry the head fields (an inbox of
+// 65536 floats or more at allocation).  Rank 1 pushes, rank 0 merges; the epoch/signal protocol is the all-reduce's.
+
+/// Rank 1: push its [T x r1] logits row-major into the peer's `peer_logits_dst[t * ld_dst + r]`, then signal.
+void tp_push_logits_f32(const float* local_y, float* peer_logits_dst, int T, int r1, int ld_dst, const TpSync& sync,
+                        void* stream);
+/// Rank 0: wait for the peer's push of the epoch the next push would bump (the PDL wait of a head merge).
+void tp_wait_logits(const TpSync& sync, void* stream);
+/// Rank 1: push its slice's logits, or — with `keep_d` in 1..kHeadMaxK — the sampler's top-`keep` order keys per
+/// (row, slice) instead of the floats (the greedy hand-off). `r0` is the global id of the slice's first column.
+void tp_head_push(const float* local_y, float* peer_logits_dst, const int32_t* keep_d, int T, int r0, int r1,
+                  int ld_dst, const TpSync& sync, void* stream);
+/// Rank 0: merge the peer's keys (or its rows over host memory) into `head_logits` and record each row's argmax
+/// in `m_out`; with `keep_d` in 1..kHeadMaxK the rows' top-k candidates become exact, the rest stay -inf.
+void tp_head_finish(float* head_logits, int32_t* m_out, const float* r1_rows, const int32_t* keep_d, int T, int r0,
+                    int n_vocab, const TpSync& sync, void* stream);
+/// Gather `n_rows` int8 head-plane rows (`row_ids`, negative: zeros) with their scales into a fresh plane.
+void tp_gather_i8_rows(const uint8_t* src_planes, const float* src_scales, const int32_t* row_ids, int n_rows,
+                       int hidden, uint8_t* dst_planes, float* dst_scales, void* stream);
+/// The drafter head's top-k lists: rank 1 pushes its (id, score) pairs remapped to global ids, rank 0 merges.
+void tp_dflash2_push_lp(const float* local_lp, const int32_t* row_ids, float* peer_lp, int columns, int block,
+                        int per, int stride, int top_k, const TpSync& sync, void* stream);
+void tp_dflash2_merge_lp(float* lp, const float* r1_lp, int columns, int block, int per, int stride, int top_k,
+                         const TpSync& sync, void* stream);
 
 }  // namespace basalt::model
