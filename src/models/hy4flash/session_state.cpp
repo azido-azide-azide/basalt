@@ -275,6 +275,60 @@ model::Result Session::copy_cells_from(model::ModelSession& from, int64_t positi
     return {};
 }
 
+bool Session::can_copy_cells_from(const model::ModelSession& from, int64_t positions) const {
+    const auto* src = dynamic_cast<const Session*>(&from);
+    if (!src || src == this || &src->m_ != &m_ || positions < 0 || positions > m_.context() ||
+        positions > src->backed_ || positions > src->cells_valid_ || split_ != src->split_ || cut_ != src->cut_ ||
+        cache_.size() != src->cache_.size() || ipool_.size() != src->ipool_.size()) return false;
+    for (int l = 0; l < g_.n_layers; ++l) {
+        if (g_.swa[(size_t) l]) continue;
+        if (!cache_[(size_t) l] || !src->cache_[(size_t) l] || !ipool_[(size_t) l] || !src->ipool_[(size_t) l]) return false;
+    }
+    return true;
+}
+
+model::Result Session::copy_cells_from(model::ModelSession& from, int64_t positions) {
+    if (!can_copy_cells_from(from, positions))
+        return {model::Status::Refused, "hy4flash: incompatible positional cache copy"};
+    auto& src = static_cast<Session&>(from);
+    const auto stream = [](const Session& s, int c) {
+        return !s.split_ || s.card_ == c ? s.stream_ : s.cs_[(size_t) c].stream;
+    };
+    core::CellCopyPlan plan;
+    for (int c = 0; c < (split_ ? 2 : 1); ++c) {
+        const int dev = m_.card_device(c);
+        for (Session* owner : {this, &src}) {
+            const bool live = !owner->split_ || owner->card_ == c;
+            const auto& card = owner->cs_[(size_t) c];
+            plan.add_stream(dev, stream(*owner, c));
+            plan.add_stream(dev, live ? owner->copy_ : card.copy);
+            plan.add_stream(dev, live ? owner->ids_st_ : card.ids_st);
+            plan.add_stream(dev, live ? owner->ra_st_ : card.ra_st);
+        }
+    }
+    for (int l = 0; l < g_.n_layers; ++l) {
+        if (g_.swa[(size_t) l]) continue;
+        const int c = m_.card_of(l), dev = m_.card_device(c);
+        plan.rows(cache_[(size_t) l], src.cache_[(size_t) l], (size_t) sparse_row_bytes(), positions,
+                  0, 0, dev, stream(*this, c), stream(src, c));
+        // Only complete pools are read; the checkpoint owns the partial pool's uncompressed rows.
+        plan.rows(ipool_[(size_t) l], src.ipool_[(size_t) l], (size_t) g_.idx_dim * sizeof(uint16_t),
+                  positions / g_.idx_pool, 0, 0, dev, stream(*this, c), stream(src, c));
+    }
+    std::string err;
+    if (!plan.valid(err) || !src.join_moe(err) || !join_moe(err) || !plan.drain(err))
+        return {model::Status::Error, err};
+    if (model::Result backed = kv_back(positions); !backed.ok()) return backed;
+    cells_valid_ = 0;
+    if (!plan.copy(err)) return {model::Status::Error, err};
+    cells_valid_ = positions;
+    drain_prefetch();
+    drain_next_engram();
+    rope_uploaded_ = 0;
+    dfly_.invalidate();
+    return {};
+}
+
 model::Result Session::save_cells(std::vector<core::ConversationKv>& kv, int64_t positions) {
     const core::OnDevice on(m_.device());
     if (positions < 0 || positions > backed_) return {model::Status::Error, "hy4flash: positions that were never run"};
