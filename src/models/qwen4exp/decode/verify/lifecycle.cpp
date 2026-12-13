@@ -535,29 +535,29 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         for (auto& e : qev_) qok = qok && cudaEventCreateWithFlags(&e, cudaEventDisableTiming) == cudaSuccess;
         if (!qok) { err = "verify: QSA branch stream create failed"; return false; }
     }
-    // Check whether 100% of experts across [lb_, le_) are resident in this stage's VRAM cache.
+    // Whether 100% of experts across [lb_, le_) are resident in this stage's VRAM cache.
     // When true, every layer plans on device and writes directly into parts_ without any CPU doorbells,
     // wait_flag_ge spins, PCIe empty launches, or moe_hit_add copies.
+    // TP=2 is NOT a guarantee: a half-sharded expert set has every rank legitimately cold for the experts
+    // the peer holds (the doorbell/expert_dispatch path fetches them), so the table is scanned like the
+    // non-TP path - ar ON only when this card holds every expert of the window, else the doorbell graph.
     all_resident_ = false;
     ar_off_ = false;
     if (h_plan_err_ != nullptr) *(volatile uint32_t*) h_plan_err_ = 0;
-    if (tp_sync_ != nullptr) {
-        all_resident_ = true;
-    } else if (hits.h_res != nullptr && hits.d_res != nullptr && hits.cache_base != nullptr) {
-        {
-            bool all_ok = true;
-            for (int64_t l = lb_; l < le_ && all_ok; ++l) {
-                for (int64_t e = 0; e < g.n_expert; ++e) {
-                    if (hits.h_res[l * g.n_expert + e] < 0) {
-                        all_ok = false;
-                        break;
-                    }
+    if (hits.h_res != nullptr && hits.d_res != nullptr && hits.cache_base != nullptr) {
+        bool all_ok = true;
+        for (int64_t l = lb_; l < le_ && all_ok; ++l) {
+            for (int64_t e = 0; e < g.n_expert; ++e) {
+                if (hits.h_res[l * g.n_expert + e] < 0) {
+                    all_ok = false;
+                    break;
                 }
             }
-            ar_forced_ = diagnostics().zero_doorbell;
-            all_resident_ = all_ok || ar_forced_;
         }
+        ar_forced_ = diagnostics().zero_doorbell;
+        all_resident_ = all_ok || ar_forced_;
     }
+    ar_off_ = !all_resident_;   // the doorbell graph until the table shows every expert resident
     device_plan_ = false;
     if (all_resident_ || device_plan_) {
         bool ok2 = true;
@@ -584,11 +584,16 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             tally_ = nullptr;
         }
     }
-    if (tp_sync_ == nullptr && !dm_init(err)) return false;
+    // TP=2 with a half-sharded expert set runs the doorbell graph too; that path needs the device-planned
+    // MoE tail (dm_) carrying the peer's expert tables, which is why dm_init is no longer gated on
+    // non-TP alone.  Fully-resident packs (ar on) skip it exactly as before.
+    if (!all_resident_ && !dm_init(err)) return false;
     basalt::log::info("basalt verify", "window up to %d tokens, %.1f MiB of device buffers%s", max_t,
                  (double) arena_b / 1048576.0,
-                 tp_sync_ != nullptr ? (tp_rank_ == 0 ? " (TP=2 rank 0: zero-doorbell graph)" : " (TP=2 rank 1: zero-doorbell graph)")
-                                     : (all_resident_ ? " (100% VRAM resident: zero-doorbell graph)" : ""));
+                 ar_on() ? (tp_sync_ != nullptr ? " (TP=2 rank %d: zero-doorbell graph, all window experts resident on this card)"
+                                         : " (100% VRAM resident: zero-doorbell graph)")
+                           : " (experts out of VRAM on this card: doorbell graph, peer/rope expert fetches over the TP link)",
+                 tp_rank_);
     return true;
 }
 

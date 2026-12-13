@@ -15,7 +15,9 @@ using namespace verify_detail;
 // now (the host table is the one the device copy was uploaded from).  A stage with a device-planned tail changes its
 // commit's form with its graphs, so the last commit is settled in the old form first.
 bool Verifier::refresh_ar(std::string& err) {
-    if (tp_sync_ != nullptr) return true;
+    // TP=2: no short-circuit - a half-sharded expert set has this card's own table cold for the peer's
+    // experts, so the per-window re-evaluation must be able to flip ar_off_ (lifecycle no longer forces
+    // all_resident_ on tp_sync_ either).
     if (!all_resident_ || ar_forced_ || hits_.h_res == nullptr || g_ == nullptr) return true;
     const int64_t ne = g_->n_expert;
     const int32_t* r = hits_.h_res + lb_ * ne;
