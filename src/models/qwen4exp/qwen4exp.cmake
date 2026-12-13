@@ -3,6 +3,7 @@
 # The model's CUDA kernels: GDN, gated residual, QSA, heads, router, shared expert, verify, KV, control vectors.
 add_library(model_qwen4exp_kernels STATIC
   src/models/qwen4exp/kernels/ngram.cpp
+  src/models/qwen4exp/kernels/tp_exchange.cu
   src/models/qwen4exp/kernels/dec_moe.cu
   src/models/qwen4exp/kernels/dec_moe_peer_q0_m0.cu
   src/models/qwen4exp/kernels/dec_moe_peer_q0_m1.cu
