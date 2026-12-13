@@ -168,6 +168,9 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     // touched). Peer: the cards after the main one hold the expert tier and read prompt stages; split: they run the later
     // layers, cut by the shares once the weights' sizes are known (layer_plan).
     const bool split_mode = o.gpus.mode == basalt::program::GpuMode::Split;
+    // gpu-mode tensor's rank 1 side: the tensor mode refuses until the TP pair path lands (above), so this stays
+    // inactive and every `tp.active` gate in the load path is unreachable
+    engine_local::TpPeer tp;
     if (dense_pack && o.gpus.mode != basalt::program::GpuMode::One)
         return fatal_start_error(o.model + " is a dense model: it runs on one GPU (--gpu-mode peer places experts, and layer split is not built for it yet)");
     // --diag-main-card-bits (the bitwise A/B against one card): a split card divides its kernels' work as the main card
@@ -489,6 +492,7 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     context.split_devs = &split_devs;
     context.split_same = &split_same;
     context.split = &split;
+    context.tp = &tp;
     context.dense_i8 = &dense_i8;
     context.multi_gpu = &multi_gpu;
     context.pipe_batch_want = &pipe_batch_want;

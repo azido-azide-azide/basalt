@@ -40,14 +40,16 @@ bool stage_preflight(int device, std::string& err) {
 } // namespace
 
 // The elastic KV's base cells per session, 0 when it is off for this run (see ELASTIC KV in sessions()).  layer_plan's
-// cut counts the sessions at this floor.  Off under --diag-gpu-same (split_same).
+// cut counts the sessions at this floor.  Off under --diag-gpu-same (split_same) and gpu-mode tensor (both ranks'
+// K/V is backed whole: there is no elastic tail to lend the caches' room to).
 int64_t elastic_kv_floor(Context& context) {
     auto& o = *context.o;
     auto& g = *context.g;
     const bool split_same = *context.split_same;
+    const bool tp_on = context.tp != nullptr && context.tp->active;
     const int64_t kv_base = o.batch > 0 ? basalt::core::kElasticKvBaseBatch : basalt::core::kElasticKvBase;
     // (a dense model has no expert cache to give the unbacked cells' VRAM to: its K/V is backed whole)
-    return o.serve && !split_same && !g.dense() && o.kv_resident == 0 && !o.vram_elastic &&
+    return o.serve && !tp_on && !split_same && !g.dense() && o.kv_resident == 0 && !o.vram_elastic &&
            o.max_context > kv_base ? kv_base : 0;
 }
 

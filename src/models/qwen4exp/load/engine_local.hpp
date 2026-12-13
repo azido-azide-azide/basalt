@@ -29,8 +29,10 @@
 #include "basalt/core/peer_experts.hpp"
 #include "basalt/core/spin_wait.hpp"
 #include "basalt/models/qwen4exp/decode/session.hpp"
+#include "basalt/models/qwen4exp/decode/layout.hpp"
 #include "basalt/core/staged_copy.hpp"
 #include "basalt/models/qwen4exp/decode/verify.hpp"
+#include "basalt/model/tp_link.hpp"
 #include "basalt/core/weights.hpp"
 #include "basalt/models/qwen4exp/prefill/prefill.hpp"
 
@@ -204,6 +206,57 @@ struct PromptStage {
     int64_t lent_slots = 0;
     uint8_t* buf = nullptr;               ///< the read's prompt buffers, `buf_bytes` long, below its session
     uint64_t buf_bytes = 0;
+};
+
+/// gpu-mode tensor (TP=2): rank 1's side of the pair - the second card's copy of every weight (sharded), its
+/// session, expert cache, verifier and prompt engine, its half of the all-reduce sync, and the LM head's rank 1
+/// rows.  `active` stays false until the tensor mode's forward path lands: every TP=2 path is gated on it.
+struct TpPeer {
+    bool active = false;
+    int dev = 1;
+    basalt::core::ModelGeometry g_full;                  ///< unsharded model geometry (captured before tp2_geometry)
+    basalt::core::WeightTable wt;
+    void* arena = nullptr;
+    void* shard_buf0 = nullptr;                          ///< rank 0's D2D-sliced GDN arena weights
+    void* shard_buf1 = nullptr;                          ///< rank 1's D2D-sliced GDN arena weights
+    basalt::core::NativeDense dense;
+    void* i8 = nullptr;                                  ///< rank 1's TP-sharded dense_i8 block
+    void* i8_q8_1 = nullptr;                             ///< rank 1's decode activation scratch
+    basalt::core::SessionState ss;
+    void* sbuf = nullptr;
+    cudaStream_t stream = nullptr;
+    basalt::core::ExpertCache cache;
+    std::vector<std::pair<int32_t, int32_t>> profile;    ///< rank 1's experts: whole, dealt alternately by activity
+    std::vector<int32_t> host_res;                       ///< rank 1's residency table [n_layers * n_expert]
+    int32_t* d_res = nullptr;                            ///< rank 1's device residency table
+    basalt::core::Verifier ver;
+    basalt::prefill::Prefill sp;
+    // LM head split: rank 0 owns rows [0, head_r0), rank 1 rows [head_r0, n_vocab)
+    void* head_w = nullptr;                              ///< rank 1's head_i8 slice [head_r1][n_embd] + scales
+    float* head_logits = nullptr;                        ///< rank 1's local logits [max_T * head_r1]
+    float* head_xfer = nullptr;                          ///< TpLink::Host: rank 1's logits rows for rank 0, mapped pinned [max_T * head_r1]
+    int head_r0 = 0;                                     ///< rank 0's rows (a multiple of 128)
+    int head_r1 = 0;                                     ///< rank 1's rows (n_vocab - head_r0, a multiple of 128)
+    // PLE on rank 1
+    std::vector<float> ple_emb_host;
+    float* ple_emb_dev = nullptr;
+    float* ple_scratch = nullptr;
+    int32_t* mrope = nullptr;                            ///< --vision: the image-position table on rank 1's device
+    // the pair's all-reduce sync handles (dec_sync[0]/pf_sync[0]: rank 0, [1]: rank 1) over `link`
+    basalt::model::TpLink link = basalt::model::TpLink::P2P;
+    basalt::model::TpSync dec_sync[2];
+    basalt::model::TpSync pf_sync[2];
+    bool sync_ready = false;
+    // rank 1's batch slot sessions (parallel to the main card's bslot_ss)
+    std::vector<SlotSession> bslot_ss;
+    // the persistent worker thread that runs rank 1's prompt reads
+    JobRunner pf_runner;
+
+    ~TpPeer() {
+        basalt::model::tp_sync_free(dec_sync);
+        basalt::model::tp_sync_free(pf_sync);
+        if (head_xfer != nullptr) cudaFreeHost(head_xfer);
+    }
 };
 
 void drive_pool(void* user, const float* x_f, const int32_t* ids, const float* weights, int64_t n_embd, int64_t k,
