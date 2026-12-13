@@ -5,6 +5,7 @@
 #pragma once
 
 #include "basalt/core/model_file.hpp"
+#include "basalt/models/qwen4exp/decode/gdn_head_split.hpp"
 
 #include <cstdint>
 #include <cstdlib>
@@ -15,6 +16,7 @@
 namespace basalt::core {
 class LoadPlan;
 class WeightTable;
+struct ModelGeometry;
 }  // namespace basalt::core
 
 namespace basalt::models::qwen4exp {
@@ -117,9 +119,51 @@ public:
     bool place(const basalt::core::ModelFile& mf, basalt::core::WeightTable& wt, uint8_t* block, int64_t lb, int64_t le,
                bool outside, int dev, void* q8_1, basalt::core::LoadPlan& reads, std::string& err) const;
 
+    // ---- TP=2 (gpu-mode tensor): every tensor is held by both cards, each with half of the sharded ones ----
+
+    /// How a dense_i8 tensor is split for TP=2, by the tensor's name (the suffix after `blk.<l>.`): the GDN
+    /// projections gather their GDN head runs (gdn_head_split.hpp), the QSA and shared-expert projections take plain
+    /// row/column halves, and everything else (router, gates, norms' scales, non-layer tensors) is replicated.
+    enum class ShardKind { Replicate, RowHalf, ColHalf, RowGdnQkv, RowGdnGate, ColGdnOut };
+    static ShardKind shard_kind_of(const std::string& name);
+    /// One rank's [in_sub, out_sub) of a tensor: rows halve (a row kind keeps `in`, halves `out`), columns halve
+    /// (a column kind keeps `out`, halves `in`), a replicate keeps both.
+    static void sharded_dims(const Tensor& t, ShardKind kind, uint64_t& in_sub, uint64_t& out_sub);
+
+    /// Per-rank byte size of the TP=2 sharded dense block - the same number on both cards (codes then scales,
+    /// each to kAlign, per tensor's sharded shape).
+    uint64_t bytes_tp2(const basalt::core::ModelGeometry& g_full) const;
+
+    /// Places the TP=2 sharded block on both cards: `block0`/`block1` are bytes_tp2() bytes on devices 0 and 1,
+    /// `q8_1_0`/`q8_1_1` the decode activation scratches (each nullable). Row and replicated tensors are queued on
+    /// `reads` (a GDN row tensor as one item per head run); column tensors are split once on the host and uploaded
+    /// to their card directly. Both cards' weight tables end at the sharded shapes, and every card keeps the FULL
+    /// row scales of a column tensor (its partial dot product is over every row's whole scale). False with `err`.
+    bool place_tp2_pair(const basalt::core::ModelFile& mf, basalt::core::WeightTable& wt0, uint8_t* block0, void* q8_1_0,
+                        basalt::core::WeightTable& wt1, uint8_t* block1, void* q8_1_1,
+                        const basalt::core::ModelGeometry& g_full, basalt::core::LoadPlan& reads, std::string& err) const;
+
 private:
     std::vector<Tensor> t_;
     std::string section_;
 };
+
+/// The per-rank ModelGeometry of TP=2: GDN key/value heads and QSA query/kv heads halved (conv channels and
+/// value dim derived), the shared expert's width halved into `shared_ff`; the routed experts' `n_ff` and `n_embd`
+/// are unchanged (the experts stay whole per card - deal_experts_interleaved deals them, nothing here slices them).
+basalt::core::ModelGeometry tp2_geometry(const basalt::core::ModelGeometry& g_full);
+
+/// Splits one column-sharded tensor's full [out][in] int8 codes into the two cards' [out][in/2] halves: ColHalf
+/// takes each row's first/second half; ColGdnOut gathers the value-head column runs (`runs0`/`runs1`) per row.
+/// Host only.
+void tp2_split_cols(const uint8_t* full, uint64_t in, uint64_t out, DenseI8::ShardKind kind,
+                    const std::vector<basalt::core::GdnRun>& runs0, const std::vector<basalt::core::GdnRun>& runs1,
+                    uint8_t* col0, uint8_t* col1);
+
+/// D2D-gathers the small GDN arena weights a card's heads need (ssm_conv1d, ssm_alpha, ssm_beta over the qkv/value
+/// head runs; ssm_a and ssm_dt.bias over the value heads) of every non-QSA layer into one fresh device buffer
+/// `out_buf` (~6 MB), repointing `wt` at it at the tp2_geometry(g_full) shapes. QSA layers have no such tensors.
+bool tp2_shard_arena_weights(basalt::core::WeightTable& wt, const basalt::core::ModelGeometry& g_full, int rank, int dev,
+                             void*& out_buf, std::string& err);
 
 }  // namespace basalt::models::qwen4exp
