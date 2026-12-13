@@ -96,13 +96,14 @@ __global__ void quant_act_kernel(const float* __restrict__ x, int64_t nblk, uint
 }
 
 // ---- grouping: counts, offsets and tiles, placement
-__global__ void count_kernel(const int32_t* __restrict__ ids, int64_t n, int E, int32_t* __restrict__ cnt) {
+__global__ void count_kernel(const int32_t* __restrict__ ids, int64_t n, int E, int32_t* __restrict__ cnt,
+                             const int32_t* __restrict__ res) {
     extern __shared__ int32_t hist[];
     for (int e = threadIdx.x; e < E; e += blockDim.x) hist[e] = 0;
     __syncthreads();
     for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < n; i += (int64_t) gridDim.x * blockDim.x) {
         const int e = ids[i];
-        if ((unsigned) e < (unsigned) E) atomicAdd(&hist[e], 1);
+        if ((unsigned) e < (unsigned) E && (res == nullptr || res[e] >= 0)) atomicAdd(&hist[e], 1);
     }
     __syncthreads();
     for (int e = threadIdx.x; e < E; e += blockDim.x)
@@ -156,11 +157,12 @@ __global__ void scan_kernel(Tables tb, int E) {
 }
 
 __global__ void place_kernel(const int32_t* __restrict__ ids, int64_t n, int k, int E, Tables tb,
-                             int32_t* __restrict__ slot, int32_t* __restrict__ src) {
+                             int32_t* __restrict__ slot, int32_t* __restrict__ src, const int32_t* __restrict__ res) {
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
     const int e = ids[i];
     if ((unsigned) e >= (unsigned) E) { slot[i] = 0; return; }   // (the router never writes one)
+    if (res != nullptr && res[e] < 0) { slot[i] = -1; return; }   // TP=2: the peer's expert; the combine skips it
     const int p = atomicAdd(&tb.fill[e], 1);
     slot[i] = p;
     src[p] = (int32_t) (i / k);
@@ -410,7 +412,7 @@ void quantize_act(const float* x, int64_t rows, int64_t cols, void* xa, void* st
 }
 
 void group(const int32_t* ids, int64_t n, int k, int n_expert, void* scratch, int32_t* slot, int32_t* src,
-           void* stream) {
+           void* stream, const int32_t* res) {
     if (n_expert < 1 || n_expert > 1024) {
         basalt::log::error("basalt", "prefill fused experts: %d experts (the grouping takes 1 to 1024)", n_expert);
         std::exit(1);
@@ -420,10 +422,11 @@ void group(const int32_t* ids, int64_t n, int k, int n_expert, void* scratch, in
     ck(cudaMemsetAsync(tb.cnt, 0, (size_t) n_expert * 4, s), "group memset");
     if (n > 0) {
         const unsigned nb = std::min<unsigned>(blocks(n, 1024), 4u * (unsigned) std::max(dev_info().sms, 1));
-        count_kernel<<<nb, 1024, (size_t) n_expert * 4, s>>>(ids, n, n_expert, tb.cnt);
+        count_kernel<<<nb, 1024, (size_t) n_expert * 4, s>>>(ids, n, n_expert, tb.cnt, res);
     }
     scan_kernel<<<1, (unsigned) ((n_expert + 31) / 32 * 32), 0, s>>>(tb, n_expert);
-    if (n > 0) place_kernel<<<blocks(n, 256), 256, 0, s>>>(ids, n, k, n_expert, tb, slot, src);
+    if (n > 0)
+        place_kernel<<<blocks(n, 256), 256, 0, s>>>(ids, n, k, n_expert, tb, slot, src, res);
     ck(cudaGetLastError(), "group");
 }
 

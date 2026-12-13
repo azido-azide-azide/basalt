@@ -8,6 +8,7 @@
 #include "basalt/prefill/moe_fp4.hpp"
 #include "basalt/log.hpp"
 #include <algorithm>
+#include <vector>
 
 namespace basalt::prefill {
 using namespace detail;
@@ -21,7 +22,23 @@ bool Prefill::Run::Chunk::Experts::fp4_fused() {
     const Fp4FusedPtrs fp = fp4_fused_ptrs(m.Xq, m.Hq, m.GU, m.T, E);
     if (m.mixed32_ok) fp4::quantize_tokens(m.mixed, T, N, N, fp.a4x, fp.gsx, m.cs);
     else fp4::quantize_tokens_f16(m.mixed_h, T, N, N, fp.a4x, fp.gsx, m.cs);
-    fused::group(m.ids, T * K, (int) K, E, fp.grp, m.slot_dev, m.src_dev, m.cs);
+    // TP=2: the layer's batches run together (run_batches_tp), their down input scaled by the full row's amax; every
+    // expert this rank owns is resident, and the others' picks are masked out of the grouping (slot -1, no rows), so
+    // each rank groups and computes its own picks and the combine sums the two halves
+    const bool tp = m.tp_sync != nullptr;
+    std::vector<fp4::Batch> tp_batches;
+    if (tp && !m.tp_res_ready) {
+        m.tp_res_host.assign((size_t) m.g->n_layers * (size_t) E, -1);
+        for (int64_t ll = 0; ll < m.g->n_layers; ++ll)
+            for (int32_t e = 0; e < E; ++e)
+                m.tp_res_host[(size_t) ll * (size_t) E + (size_t) e] =
+                    m.host_res && m.cache ? m.host_res[(size_t) ll * (size_t) E + (size_t) e] : -1;
+        cudaMemcpy(m.tp_res_dev, m.tp_res_host.data(), (size_t) m.g->n_layers * (size_t) E * 4,
+                   cudaMemcpyHostToDevice);   // blocking: the buffer is read only after it
+        m.tp_res_ready = true;
+    }
+    fused::group(m.ids, T * K, (int) K, E, fp.grp, m.slot_dev, m.src_dev, m.cs,
+                 tp ? m.tp_res_dev + l * (size_t) E : nullptr);
     // Tables layout in moe_fused.cu: cnt[E] at offset 0, off[E + 1] immediately after at offset E.
     const int32_t* off_dev = reinterpret_cast<const int32_t*>(fp.grp) + E;
     fp4::plan_blocks(off_dev, E, fp.tile_off, fp.blk_off, m.cs, fp.blk_gate);
@@ -43,11 +60,16 @@ bool Prefill::Run::Chunk::Experts::fp4_fused() {
             } else {
                 const int32_t rs = m.host_res && m.cache ? m.host_res[(size_t) l * (size_t) E + (size_t) e] : -1;
                 if (rs < 0) {
-                    err = "prefill: an expert is neither resident nor streamed";
-                    return false;
+                    if (tp && m.cache != nullptr) {
+                        b.blob[e - e0] = m.cache->device_slot(0);   // not this rank's expert: no rows, never read
+                    } else {
+                        err = "prefill: an expert is neither resident nor streamed";
+                        return false;
+                    }
+                } else {
+                    b.blob[e - e0] = m.cache->device_slot(rs);
+                    ++owner.stats_.experts_resident;
                 }
-                b.blob[e - e0] = m.cache->device_slot(rs);
-                ++owner.stats_.experts_resident;
             }
         }
         b.n = e - e0;
@@ -73,6 +95,8 @@ bool Prefill::Run::Chunk::Experts::fp4_fused() {
             cudaStreamWaitEvent(m.cs, m.copied[(k - 1) % (size_t) m.ring], 0);
         }
         core::progress_beat();
+        if (tp && k == k0) { tp_batches.push_back(b); continue; }   // the exchange runs them together
+        if (tp) { err = "prefill: a streamed expert under gpu-mode tensor"; return false; }
         fp4::run_batch(b, m.cs);
         if (k > k0) {
             const int rel = (int) ((k - 1) % (size_t) m.ring);
@@ -81,6 +105,15 @@ bool Prefill::Run::Chunk::Experts::fp4_fused() {
             consumed = k;
             give_back(consumed);
         }
+    }
+    if (tp) {   // E > 0: never empty, so both ranks reach the exchange
+        fp4::TpAmax h;
+        h.buf = m.tp_amax;
+        h.rank = m.tp_sync->rank;
+        h.user = (void*) m.tp_sync;
+        h.slot = m.slot_dev;
+        h.exchange = tp_amax_exchange;
+        fp4::run_batches_tp(tp_batches.data(), (int) tp_batches.size(), h, m.cs);
     }
     return true;
 }

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 
 namespace basalt::model {
@@ -25,6 +26,7 @@ struct TpSync {
     static constexpr int kHeadMaxT = 16;   ///< window rows the LM-head hand-off covers
     static constexpr int kHeadSub = 8;    ///< the vocab is spread over this many slices per row
     static constexpr int kHeadMaxK = 64;   ///< top-k keys a slice's inbox holds
+    static constexpr int kMaxSlices = 8;   ///< the sliced prompt all-reduce's per-epoch slice events
 
     int dev = -1;
     int peer_dev = -1;
@@ -52,6 +54,33 @@ struct TpSync {
     uint64_t* head_r0_arg = nullptr;     ///< rank 0 only, local VRAM: [kHeadMaxT * kHeadSub] its own per-slice best keys
     uint32_t* head_row_arr = nullptr;    ///< rank 0 only, local VRAM: [kHeadMaxT] the finish kernel's per-row arrivals
 
+    // The sliced prompt all-reduce (tp_sliced_*): a reduce-scatter of the FP32 partials' halves, then an all-gather
+    // of the BF16 sums, so a prompt's per-row work overlaps the link (3 bytes an element each way instead of 4).
+    // Present when the pair was allocated with a sliced area (sliced_elems > 0: the prompt pair).  This rank's FP32
+    // sends run on their own copy stream, so the caller's per-slice work overlaps the copies still in flight; the
+    // receive areas are flat [rows][row_elems], apart from the all-reduce inboxes, so a peer ahead by an all-reduce
+    // never writes into a slice still being read.
+    float* my_recv_sl = nullptr;            ///< [sl_elems] FP32: the peer's partial of this rank's columns
+    float* peer_recv_sl = nullptr;          ///< the peer's my_recv_sl
+    float* sl_stage = nullptr;              ///< host memory only: [sl_elems / 2] FP32 in VRAM - this rank's columns of
+                                            ///< my_recv_sl brought over by the copy engine before the sum reads them
+    uint16_t* my_recv_ag = nullptr;         ///< [sl_elems] BF16: the peer's sums of its columns
+    uint16_t* peer_recv_ag = nullptr;       ///< the peer's my_recv_ag
+    int64_t sl_elems = 0;
+    mutable uint64_t sl_epoch = 0;          ///< host epoch of the sliced all-reduces
+    void* sl_copy = nullptr;                ///< local cudaStream_t of this rank's sends
+    void* sl_sum = nullptr;                 ///< local cudaStream_t of this rank's sums
+    void* sl_ag = nullptr;                  ///< local cudaStream_t of the copies of the peer's sums into `out16`
+    void* sl_in_ev[kMaxSlices] = {};        ///< local: slice s of the partial is written (recorded on the caller's stream)
+    void* sl_sent_ev[kMaxSlices] = {};      ///< local: slice s of this rank's partial has landed in the peer's area
+    void* sl_sum_ev[kMaxSlices] = {};       ///< local: slice s's sums are in `out16` and the peer's area
+    void* sl_ag_ev[kMaxSlices] = {};        ///< local: slice s of the peer's sums has landed in `out16`
+    void* sl_used_ev = nullptr;             ///< local: this rank's sliced reads are done (recorded at tp_sliced_end)
+    void* peer_sl_sent_ev[kMaxSlices] = {}; ///< the peer's sl_sent_ev
+    void* peer_sl_sum_ev[kMaxSlices] = {};  ///< the peer's sl_sum_ev
+    void* peer_sl_used_ev = nullptr;        ///< the peer's sl_used_ev
+    void* dma_bar = nullptr;                ///< the prompt pair's shared 2-rank host rendezvous (three cells)
+
     uint32_t* h_abort = nullptr;      ///< mapped host [1], shared by both ranks: ends every wait of the pair
     uint32_t* h_timeout = nullptr;    ///< mapped host [1], shared: a wait gave up, the pair failed
 
@@ -59,9 +88,12 @@ struct TpSync {
 };
 
 /// Allocates the pair's sync buffers for dev0 (rank 0) and dev1 (rank 1) over `link`; the inboxes hold
-/// `max_f32_elems` FP32 a slot. Fails with `err` when a card refuses the memory. Peer access between the two cards
-/// must already be enabled (core::enable_peer_access) for the P2P link.
-bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, TpLink link, std::string& err);
+/// `max_f32_elems` FP32 a slot.  `sliced_elems` > 0 gives the pair the sliced prompt all-reduce's receive areas
+/// (that many FP32/BF16 elements) and its three streams and events; such a pair carries no head inbox.  Fails with
+/// `err` when a card refuses the memory. Peer access between the two cards must already be enabled
+/// (core::enable_peer_access) for the P2P link.
+bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, int64_t sliced_elems, TpLink link,
+                   std::string& err);
 /// Frees the pair's sync buffers.
 void tp_sync_free(TpSync pair[2]);
 
@@ -110,5 +142,38 @@ void tp_dflash2_push_lp(const float* local_lp, const int32_t* row_ids, float* pe
                         int per, int stride, int top_k, const TpSync& sync, void* stream);
 void tp_dflash2_merge_lp(float* lp, const float* r1_lp, int columns, int block, int per, int stride, int top_k,
                          const TpSync& sync, void* stream);
+
+// ---- the sliced prompt all-reduce (tp_link.cu).  A pair allocated with sliced_elems > 0.  Both ranks call the same
+// sequence from their own host threads; the epoch advances on each.  Per epoch: `begin` records the partial's slices
+// (the optional `produce` writes them, on `stream`, as each is ready), sends this rank's column half of every slice
+// to the peer, sums this rank's columns (rank 0's partial first, rounded to BF16 once) into `out16` and the peer's
+// all-gather area, and copies the peer's sums of its columns into `out16`.  `slice` waits one slice's sum and
+// all-gather and returns its `out16` rows; `end` records the reads' completion.  The FP32 sends are copies and the
+// BF16 sums are the sum kernel's stores: into the peer's VRAM over P2P, or into the host region.
+
+/// One sliced all-reduce in flight: the partial's rows and the sums' rows.
+struct TpSliced {
+    const float* in = nullptr;
+    uint16_t* out16 = nullptr;
+    int rows = 0, row_elems = 0, slices = 0;
+    bool live = false;   ///< false when the sync was aborted: the slices return the partial rows unsummed
+};
+/// True when the pair's receive areas hold `rows` rows of `row_elems` (a multiple of 8).
+bool tp_sliced_fits(const TpSync& sync, int rows, int row_elems);
+/// The slice count `begin` uses for `rows`: slices of 2048 rows, at most four, and never below 257 rows (the fp8 hc
+/// down product takes one schedule above 256 tokens, so a bigger slice keeps its bits).
+int tp_sliced_count(int rows);
+/// Slice s's rows: [rows * s / slices, rows * (s + 1) / slices).
+void tp_sliced_rows(const TpSliced& p, int s, int& r0, int& nr);
+/// Starts the epoch: `produce(r0, nr)` writes the partial's slice rows on `stream` (null: they are there), then the
+/// sends, sums and all-gather are queued across the pair's streams.  A rendezvous that saw the abort returns
+/// `live = false` (the slices then return the partial rows unsummed; the run fails at its finish).
+TpSliced tp_sliced_begin(const float* in_local, uint16_t* out16, int rows, int row_elems, const TpSync& sync,
+                         void* stream, const std::function<void(int r0, int nr)>& produce = {});
+/// `stream` waits slice s's sum and all-gather; the pointer is its `out16` rows.
+const uint16_t* tp_sliced_slice(const TpSliced& p, int s, const TpSync& sync, void* stream);
+/// Records the caller's reads of `out16` (the receive areas' next write waits on it) and the last send (the next
+/// write of `in_local` waits on it).
+void tp_sliced_end(const TpSliced& p, const TpSync& sync, void* stream);
 
 }  // namespace basalt::model

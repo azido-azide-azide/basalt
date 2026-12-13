@@ -66,6 +66,10 @@ bool Prefill::Run::finish() {
         err = std::string("prefill: ") + cudaGetErrorString(cudaGetLastError());
         return false;
     }
+    if (m.tp_sync != nullptr && basalt::model::tp_sync_timed_out(*m.tp_sync)) {
+        err = "tensor mode: an all-reduce between the cards timed out in this prompt; the link resets before the next one";
+        return false;
+    }
     // an expert copy that failed on the copy stream surfaces here, not in the next request
     if (const cudaError_t cst = cudaStreamSynchronize(m.copy); cst != cudaSuccess) {
         err = std::string("prefill: expert copy stream: ") + cudaGetErrorString(cst);
