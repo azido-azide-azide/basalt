@@ -238,6 +238,34 @@ std::vector<int> deal_experts(const std::vector<uint64_t>& bytes, const std::vec
     return owner;
 }
 
+std::vector<int> deal_experts_interleaved(const std::vector<uint64_t>& bytes, const std::vector<double>& heat,
+                                          const std::vector<uint64_t>& room, int n) {
+    std::vector<int> owner(bytes.size(), -1);
+    if (n < 1 || bytes.empty())
+        return owner;
+    const size_t m = bytes.size();
+    std::vector<size_t> order(m);
+    for (size_t i = 0; i < m; ++i) order[i] = i;
+    // hottest first; equal heat keeps index order (the tie-break rank_learned_profile ends on)
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        if (heat[a] != heat[b]) return heat[a] > heat[b];
+        return a < b;
+    });
+    std::vector<uint64_t> used((size_t) n, 0);
+    int rank = 0;
+    for (size_t i : order) {
+        const int start = rank % n;   // the interleaved seat for this rank
+        ++rank;
+        int placed = -1;
+        for (int k = 0; k < n; ++k) {
+            const int c = (start + k) % n;
+            if (used[(size_t) c] + bytes[i] <= room[(size_t) c]) { placed = c; break; }
+        }
+        if (placed >= 0) { owner[i] = placed; used[(size_t) placed] += bytes[i]; }
+    }
+    return owner;
+}
+
 std::string peer_holds_nothing(const GpuCards& c, size_t card, const std::string& why) {
     const std::string label = card < c.cards.size() ? c.cards[card].label : "GPU " + std::to_string(card);
     return "gpu-mode peer: " + label + " would hold nothing: " + why +

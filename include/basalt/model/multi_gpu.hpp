@@ -81,6 +81,14 @@ std::string cut_layers(const SplitCut& cut, size_t i, int n_layers);
 std::vector<int> deal_experts(const std::vector<uint64_t>& bytes, const std::vector<uint64_t>& room,
                               const std::vector<double>& shares);
 
+/// Deals experts WHOLE, one per card, interleaved by activity rank (tensor mode): the expert with rank r (hottest
+/// first) goes to card r % n, so every card holds an equal count and the same hot->cold mix. `heat` ranks the experts
+/// (higher = hotter; equal heat keeps index order, the tie-break rank_learned_profile ends on). Room-aware: an expert
+/// whose interleaved card is full moves to the next card (round-robin from its seat) that fits. Returns each expert's
+/// card, -1 when no card takes it. `bytes` and `heat` are the same length; `n` >= 1.
+std::vector<int> deal_experts_interleaved(const std::vector<uint64_t>& bytes, const std::vector<double>& heat,
+                                          const std::vector<uint64_t>& room, int n);
+
 /// The refusal of a peer that would hold nothing: `card` indexes the cards (1 = the first peer), `why` says why ("the main
 /// card holds every expert").
 std::string peer_holds_nothing(const GpuCards& c, size_t card, const std::string& why);
