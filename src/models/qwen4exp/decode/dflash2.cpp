@@ -259,7 +259,7 @@ bool Dflash2Drafter::bind(const NativeHead* head, int64_t n_vocab, std::string& 
                         cudaMalloc(&g_planes, (size_t) nb1 * (size_t) n_embd_) == cudaSuccess &&
                         cudaMalloc(&g_scales, (size_t) nb1 * sizeof(float)) == cudaSuccess &&
                         cudaMemcpy(d_ids0, base.data() + nb0, (size_t) nb1 * sizeof(int32_t), cudaMemcpyHostToDevice) == cudaSuccess) {
-                        model::tp_gather_i8_rows(i8_planes_, i8_scales_, d_ids0, (int) nb1, (int) n_embd_,
+                        basalt::model::tp_gather_i8_rows(i8_planes_, i8_scales_, d_ids0, (int) nb1, (int) n_embd_,
                                                  g_planes, g_scales, nullptr);
                         if (cudaDeviceSynchronize() == cudaSuccess &&
                             cudaMemcpyPeer(tp_.head_planes, tp_.dev, g_planes, device_, (size_t) nb1 * (size_t) n_embd_) == cudaSuccess &&
