@@ -738,7 +738,7 @@ void ExpertPool::tune_step(double ms, double bytes) {
     const int next = tune_count(++tune_run_, tune_low_, n_);
     if (next == 0) {
         const double t_low = tune_ms_[0] / tune_bytes_[0], t_high = tune_ms_[1] / tune_bytes_[1];
-        const int pick = tune_pick(tune_low_, n_, t_low, t_high);
+        const int pick = std::max(1, tune_pick(tune_low_, n_, t_low, t_high));  // never 0 active workers (0 would hang the batch)
         basalt::log::info("basalt", "expert pool: %d active workers (measured %d: %.3f ms/GB, %d: %.3f ms/GB)", pick,
                           tune_low_, t_low * 1e9, n_, t_high * 1e9);
         tune_low_ = 0;
@@ -788,6 +788,10 @@ void ExpertPool::idle_stop() {
 
 void ExpertPool::run_phase(int mode, int n_tasks) {
     idle_stop();
+    if (active_.load(std::memory_order_acquire) < 1) {   // self-heal: a 0-active pool would hang the batch
+        basalt::log::info("basalt", "expert pool: 0 active workers detected — reactivating");
+        set_active_locked(n_);
+    }
     mode_ = mode;
     njobs_ = n_tasks;
     const uint32_t e = begin_batch(n_tasks);
