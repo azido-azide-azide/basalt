@@ -416,7 +416,7 @@ diag-rows.doc = {binary = "CLI", text = "Hy4-flash and ERNIE-5.5-Flash: read the
 diag-serial-prompt.doc = {binary = "CLI", text = "Run the prompt one token a step through the decode path."}
 diag-teacher.flag = {models = ["deepseek41", "hy4flash", "glm5next"]}
 diag-teacher.doc = {binary = "CLI", text = "DeepSeek with `--spec-oracle`: teacher-forces the file's tokens and counts differing picks."}
-diag-tensor-link.flag = {value = "LINK", type = "choice", choices = ["host", "p2p"], default = "", error = "--diag-tensor-link: host or p2p", models = ["qwen4exp"]}
+diag-tensor-link.flag = {value = "host|p2p", type = "choice", choices = ["host", "p2p"], error = "--diag-tensor-link: host or p2p", models = ["qwen4exp"]}
 diag-tensor-link.doc = {binary = "CLI, serve", text = "Tensor mode: force the pair's all-reduce link. `p2p` keeps the mailboxes in the peer's VRAM; `host` uses one mapped pinned host region both cards address. Without it the pair picks p2p when CUDA reports peer access both ways."}
 diag-tier-frozen.doc = {binary = "CLI, serve", text = "Expert tier: no bus fetches and no promotions, so which experts run on the card never changes after load. A repeatability knob for reproducing or bisecting a run, not a way to fit more or go faster. One flag for every model."}
 diag-sleep-refuse.flag = {}
