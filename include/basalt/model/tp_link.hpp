@@ -43,8 +43,9 @@ struct TpSync {
     float* my_recv_f32 = nullptr;     ///< [kSlots * max_f32_elems] (local VRAM under P2P, the host region under Host)
     float* peer_recv_f32 = nullptr;   ///< the peer's my_recv_f32
     // The LM head's own epoch/signal pair, separate from the all-reduce's: rank 1 pushes its vocab slice's logits
-    // (or the sampler's top-k order keys) to rank 0, which merges and samples.  Present when the pair was allocated
-    // with an inbox of 65536 floats or more (the verifier's pair); null otherwise.
+    // (or the sampler's top-k order keys, or the drafter's top-k lists) to rank 0, which merges and samples.  Every
+    // pair carries them; the top-k inbox and the finish kernel's scratch only come with an inbox of 65536 floats or
+    // more (the verifier's pair).
     uint64_t* head_epoch = nullptr;      ///< local VRAM [1], bumped by the pushing kernel
     uint64_t* head_sig = nullptr;        ///< [1] written by the peer (local VRAM under P2P, the host region under Host)
     uint64_t* peer_head_sig = nullptr;   ///< the peer's head_sig

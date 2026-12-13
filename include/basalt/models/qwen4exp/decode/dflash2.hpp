@@ -31,6 +31,7 @@
 #include "basalt/kernels/dense_ops.hpp"
 #include "basalt/kernels/sampler.hpp"
 #include "basalt/kernels/window_gemm.hpp"
+#include "basalt/model/tp_link.hpp"
 #include "basalt/models/qwen4exp/decode/dflash2_vocab_map.hpp"
 #include "basalt/models/qwen4exp/decode/layout.hpp"
 
@@ -84,9 +85,12 @@ public:
                                uint64_t section_bytes, uint64_t head_bytes);
     /// Reads the section's weights to the current device and holds `sessions` sessions, session 0's ring set allocated
     /// (the others' on their first use, `rings_for`); `vocab`: the draft vocabulary (int32 ids), empty for none;
-    /// `window_rows`: the most rows a verify window writes to lane 0's taps.
+    /// `window_rows`: the most rows a verify window writes to lane 0's taps.  `tp_dev >= 0` (and not the current
+    /// device) shards the drafter 50/50 across the two cards - attention heads and the MLP's ff halved per rank, the
+    /// commit and draft bodies run on both with the two FP32 half-sums all-reduced - when the pack's projections are
+    /// all Q8_0 and the halves line up; over `tp_link` the pair's TP link.
     bool load(const FileRange& section, const FileRange& vocab, const Json& meta, const ModelGeometry& g, int sessions,
-              int window_rows, std::string& err);
+              int window_rows, std::string& err, int tp_dev = -1, model::TpLink tp_link = model::TpLink::P2P);
     /// One session's ring set, in bytes as it is allocated (one allocation).
     uint64_t ring_set_bytes() const;
     /// Session `sess` holds its ring set.
@@ -106,7 +110,15 @@ public:
     uint64_t bind_bytes(const NativeHead& head, int64_t n_vocab) const;
     /// A request's prompt: its latest tokens the list lacks take context rows (with a draft vocabulary).
     void note_prompt(const int32_t* ids, int64_t n);
-    bool on() const { return w_ != nullptr; }
+    bool on() const { return loaded_; }
+    /// The card rank 0 runs on (the load's current device).
+    int device() const { return device_; }
+    bool tp_on() const { return tp_on_; }
+    /// Tensor mode: resets the drafter's link after a failed draft (the pair's counters, flags and epochs back to
+    /// zero).  True (nothing to do) when the pair did not fail; false with `err` when a card did not finish.
+    bool tp_recover(int wait_ms, std::string& err) { return !tp_sync_ready_ || model::tp_sync_recover(tp_sync_, wait_ms, err); }
+    /// Rank 1's tap rows (tensor mode: the prompt path commits to both cards' taps).
+    float* tp_taps(int lane) const { return tp_.lane[lane].taps; }
     const Dflash2Config& config() const { return c_; }
     int drafts() const { return c_.block - 1; }
 
@@ -114,25 +126,39 @@ public:
     /// thread's drafts; a window's rows), lane 1 the prompt reads' (kTapRows rows of a chunk; a read may run beside other
     /// slots' windows).  Row r's tap of target slot k is at taps(lane) + (r * targets + k) * n_embd.
     static constexpr int kTapRows = 2048;
+    int tap_rows() const { return lane_[1].rows; }
     float* taps(int lane) const { return lane_[lane].taps; }
     int tap_rows(int lane) const { return lane_[lane].rows; }
     int64_t tap_ld() const { return (int64_t) c_.targets.size() * n_embd_; }
     /// The tap slot that reads completed layer `l`, or -1.
     int tap_slot(int64_t l) const;
+    /// A layer split whose target layers sit on earlier cards (`remote_mask` bit k set for targets[k]): allocates pinned
+    /// host relays for `n_ver_slots` decode chains and `n_prefill_slots` pipelined prompt chunks.  No-op when `remote_mask == 0`.
+    bool setup_remote_taps(uint64_t remote_mask, int n_prefill_slots, std::string& err, int n_ver_slots = 1);
+    bool has_remote_taps() const { return !remote_cols_.empty(); }
+    const std::vector<int>& remote_targets() const { return remote_targets_; }
+    int64_t remote_tap_ld() const { return (int64_t) remote_cols_.size() * n_embd_; }
+    float* relay_ver(int slot = 0) const {
+        return relay_ver_.empty() ? nullptr : relay_ver_[(size_t) (slot % (int) relay_ver_.size())];
+    }
+    const std::vector<float*>& relay_prefill() const { return relay_prefill_; }
 
     /// Context: tap rows [row0, row0 + n) of `lane` are positions pos .. pos + n - 1 of session `sess`.  Lane 1 runs on the
-    /// drafter's own stream and returns once it has run.
-    bool commit(int lane, int sess, int row0, int n, int64_t pos, cudaStream_t s, std::string& err);
+    /// drafter's own stream and returns once it has run.  `relay_slot` selects the lane-0 decode chain or lane-1 prefill
+    /// relay slot when remote taps are active.  Tensor mode: both cards commit (rank 1 first), each over its own half
+    /// of the K and V widths.
+    bool commit(int lane, int sess, int row0, int n, int64_t pos, cudaStream_t s, std::string& err, int relay_slot = 0);
     /// commit(0, sess, 0, n, ...) on the drafter's early stream once `after` has fired (a solo window's taps), and work
     /// queued on `s` from now on waits for it.  The window's rejected rows land at positions the next draft's block
     /// writes before it reads them (pos + kept onwards, fewer than a block), so a window's rows commit before the host
-    /// knows how many it keeps.
-    bool commit_after(cudaEvent_t after, int sess, int n, int64_t pos, cudaStream_t s, std::string& err);
+    /// knows how many it keeps.  Tensor mode needs `tp_after`: the event rank 1's taps were written by.
+    bool commit_after(cudaEvent_t after, int sess, int n, int64_t pos, cudaStream_t s, std::string& err, int ver_slot = 0,
+                      cudaEvent_t tp_after = nullptr);
     /// A batch window's context on lane 0 at once: slot i's tap rows [row0[i], row0[i] + n[i]) are positions pos[i] ..
     /// of session sess[i].  One pass of the projections over the window's rows (each row's result is its own, so the
     /// same as `commit` slot by slot), then each slot's rows into its rings.
     bool commit_window(const int* sess, const int* row0, const int* n, const int64_t* pos, int count, cudaStream_t s,
-                       std::string& err);
+                       std::string& err, int ver_slot = 0);
     /// A block from `anchor` at `pos` for session `sess`: its drafts land in pinned memory, read by `take` once `s` has run.
     /// When `draw` is non-null with temperature > 0, draws drafts from softmax(score / draw->temperature) and writes the
     /// exact top-k proposal distribution and tokens into the dedicated solo bank.
@@ -192,15 +218,50 @@ private:
               const kernels::wgemm::Workspace& ws, cudaStream_t s,
               kernels::q8mma::Table table = kernels::q8mma::Table::Split) const;
     void* dev(size_t bytes, bool& ok);
+    void* tp_dev(size_t bytes, bool& ok);   ///< rank 1's allocations (the current device must be tp_.dev)
     /// One pass of draft_batch: its sessions are slots out0 .. out0 + count - 1 of the call.
     bool draft_pass(const int* sess, const int32_t* anchor, const int64_t* pos, int count, int out0, cudaStream_t s,
                     std::string& err, const kernels::CandidateDraw* draws = nullptr);
-    bool emit_draft_pass(const int* sess, const int64_t* pos, int count, int out0, bool use_pos_dev, cudaStream_t s, std::string& err);
+    /// The static-shaped body of one pass, up through the head and the merge (tensor mode: both ranks, the two
+    /// all-reduces per layer included); dflash2_draft.cpp.
+    void emit_draft_pass_rank(int rank, const int* sess, const int64_t* pos, const int64_t* min_pos, int count, int out0,
+                              bool use_pos_dev, bool use_pdl, cudaStream_t s);
     bool retire_scratch(std::string& err);
+    /// One block for session `sess`: `slot_bank` puts its drafts and proposals where a batch draft's go (a one-slot
+    /// draft_batch), else in the solo bank and rows.
+    bool draft_block(int sess, int32_t anchor, int64_t pos, cudaStream_t s, std::string& err,
+                     const kernels::CandidateDraw* draw_in, bool slot_bank);
     void destroy_batch_graphs();
+    void clear_draft_graphs();
+    /// One rank's commit body (pos3, taps, fc, hidden_norm, per-layer K/V and ring writes): the per-rank half of
+    /// commit / commit_after / commit_window.
+    void commit_rank(int rank, int lane, int sess, int row0, int n, int64_t pos, cudaStream_t s, int relay_slot);
+    /// The static-shaped body of one solo draft, up through the head and the merge (tensor mode: both ranks).
+    void record_draft_body_rank(int rank, int sess, int64_t pos, int64_t min_pos, bool use_pos_dev, bool use_pdl,
+                                cudaStream_t s);
+    /// Captures session `sess`'s solo draft graph on both ranks (tensor mode: one per rank); false once capture
+    /// failed and drafts run uncaptured.
+    bool ensure_draft_graph(int sess, cudaStream_t s);
+    /// The draft's anchors into the head's context rows (tensor mode: the split head's own map; else the vocabulary
+    /// map's).
+    bool send_vocab(const int32_t* anchors, int n, cudaStream_t s, std::string& err);
+    void reset_tp_vocab_map();
+    /// The head's row-id map and scored rows: the split head's when tensor mode halved the list, else the
+    /// vocabulary map's (or the whole head's).
+    const int32_t* head_map() const { return tp_.n_base1 > 0 ? tp_map_ : vocab_map_.map(); }
+    int64_t head_rows() const { return tp_.n_base1 > 0 ? tp_n_rows_ : (vocab_map_.on() ? vocab_map_.rows() : n_vocab_); }
 
     Dflash2Config c_;
+    bool loaded_ = false;
+    bool tp_on_ = false;
+    int device_ = 0;
+    int n_head_local_ = 0, n_kv_local_ = 0, ff_local_ = 0;   ///< this rank's halves (tensor mode: halved)
     int64_t n_embd_ = 0, n_vocab_ = 0, cap_ = 0;
+    std::vector<int> remote_cols_;      ///< target slot indices k whose producer layer runs on another device
+    std::vector<int> remote_targets_;   ///< target layer ids for remote_cols_, in order
+    std::vector<float*> relay_ver_;     ///< pinned host relays for remote lane-0 (decode) taps
+    std::vector<float*> relay_prefill_; ///< pinned host relays for remote lane-1 (pipelined prefill) taps
+    void copy_remote_taps(int lane, int row0, int n, int relay_slot, cudaStream_t s) const;
     std::vector<void*> allocs_;
     uint8_t* w_ = nullptr;   // the section's bytes on the device
     Mat fc_, sel_h_;
@@ -232,7 +293,7 @@ private:
     static constexpr int kStages = 4;
     Lane lane_[2];
     int kv_layers(const Lane& ln, int T) const;
-    void kv_project(Lane& ln, int T, int l0, int l1, cudaStream_t s) const;
+    void kv_project(Lane& ln, const std::vector<Layer>& layers, int T, int l0, int l1, cudaStream_t s) const;
     cudaStream_t own_ = nullptr;   // lane 1's stream
     cudaStream_t early_ = nullptr;   // commit_after's
     cudaEvent_t early_done_ = nullptr;
@@ -252,6 +313,18 @@ private:
     // the draft vocabulary: position p of the head's list is token map[p]: the base list, the context rows (a ring), -1 padding
     FileRange vocab_;
     Dflash2VocabMap vocab_map_;
+    // Rank 0 half of the TP=2 split int8 draft head (when tp_.n_base1 > 0: the base's first tp_n_base0_ rows plus the
+    // context rows; tp_ctx_ tracks the full base list so rank 1's listed tokens are not duplicated into rank 0's
+    // context rows), staged through pinned tp_h_stage_ and tp_stage_done_.
+    int32_t* tp_map_ = nullptr;
+    int64_t tp_n_base0_ = 0, tp_n_rows_ = 0;
+    float* tp_r1_lp_ = nullptr;   ///< rank 0's destination for rank 1's head_topk push (VRAM over P2P, mapped host over the host link)
+    model::TpLink tp_link_ = model::TpLink::P2P;
+    Dflash2CtxRows tp_ctx_;       ///< guarded by tp_ctx_mu_
+    std::mutex tp_ctx_mu_;
+    int32_t* tp_h_stage_ = nullptr;
+    cudaEvent_t tp_stage_done_ = nullptr;   ///< recorded after tp_h_stage_'s last copies
+    bool tp_stage_pending_ = false;
     std::mutex from_mu_;                ///< guards from_, the per-session ring floor: the serving thread (slot ops, decode
                                         ///< windows) and the prompt-read thread both RMW it for the same session, and a
                                         ///< stale value makes attn_qk_prepare's slot p % cap_ land outside what was
@@ -278,9 +351,49 @@ private:
     struct BatchGraph {
         std::vector<int> key;   // [out0, sess[0..count-1]]
         cudaGraphExec_t exec = nullptr;
+        cudaGraphExec_t exec1 = nullptr;   // rank 1's companion graph when tp_on_
         bool tried = false;
     };
     std::vector<BatchGraph> batch_graphs_;
+    std::vector<cudaGraphExec_t> draft_graphs_;   // [session], the solo draft's captured graph (rank 0)
+    bool draft_warmed_ = false;                   // one uncaptured draft ran (initializes lazy kernel attrs)
+    bool draft_graph_off_ = false;                // set when capture or instantiate fails: drafts run uncaptured
+    bool draft_graph_pdl_off_ = false;            // set when a PDL capture fails: the retry captures without PDL
+
+    // Rank 1's state when TP=2 DFlash 2 is active (tp_on_): its own layers' halves, lanes, rings, scratch, streams
+    // and graphs, mirroring rank 0's at half the widths.
+    struct TpState {
+        int dev = -1;
+        std::vector<void*> allocs;
+        Mat fc;
+        float* hidden_norm = nullptr;
+        float* norm = nullptr;   ///< its own copy of the head's norm, for its half of the draft head_topk
+        uint8_t* head_planes = nullptr;   ///< the listed tokens' base[tp_n_base0_..) rows of the target's int8 head
+        float* head_scales = nullptr;
+        int32_t* head_ids = nullptr;      ///< those rows' global token ids (the push remaps by them)
+        int32_t* head_local_ids = nullptr;   ///< head_topk's row ids: 0 .. n_base1 - 1, padded
+        void* topk_scr = nullptr;
+        float* lp = nullptr;              ///< its half's top-k lists, pushed to rank 0
+        int64_t n_base1 = 0;              ///< the padded row count of the split head (0: no split head)
+        std::vector<Layer> L;
+        std::vector<std::vector<Ring>> rings;
+        Lane lane[2];
+        cudaStream_t own = nullptr;
+        cudaStream_t early = nullptr;
+        cudaStream_t draft_s = nullptr;   ///< the commits, drafts and graphs rank 1 runs
+        cudaEvent_t early_done = nullptr;
+        cudaEvent_t draft_done = nullptr;   ///< recorded after every draft's rank-1 work; take waits on it
+        void* act = nullptr;
+        float *xn = nullptr, *kb = nullptr, *vb = nullptr;
+        float *x = nullptr, *dyn = nullptr, *q = nullptr, *qo = nullptr, *tmp = nullptr;
+        float *g = nullptr, *u = nullptr, *att_scr = nullptr;
+        float* mask_x = nullptr;
+        int32_t* tok = nullptr;
+        std::vector<cudaGraphExec_t> draft_graphs;   // [session], rank 1's solo draft graphs
+    };
+    TpState tp_;
+    model::TpSync tp_sync_[2];
+    bool tp_sync_ready_ = false;
 };
 
 }  // namespace basalt::core
