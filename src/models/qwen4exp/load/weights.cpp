@@ -259,16 +259,18 @@ int weights(Context& context) {
                 return 1;
             }
         }
-        // Shard dense_i8 across Rank 0 and Rank 1
-        const uint64_t bytes = dense_i8.bytes_tp2(tp.g_full);
+        // Shard dense_i8 across Rank 0 and Rank 1.  A pack without the int8 copies (native fallback) has nothing
+        // to shard: its projections and hyper-connections are served from the native GGUF blocks both ranks hold.
+        const uint64_t bytes = dense_i8.empty() ? 0 : dense_i8.bytes_tp2(tp.g_full);
         void* block0 = nullptr;
         void* i8_q8_1_0 = nullptr;
-        if (cudaMalloc(&block0, bytes) != cudaSuccess ||
-            cudaMalloc(&i8_q8_1_0, basalt::kernels::native_q8_1_bytes(8192)) != cudaSuccess) {
+        if (bytes > 0 &&
+            (cudaMalloc(&block0, bytes) != cudaSuccess ||
+             cudaMalloc(&i8_q8_1_0, basalt::kernels::native_q8_1_bytes(8192)) != cudaSuccess)) {
             basalt::log::error("basalt generate", "TP=2 rank 0 dense_i8: no room for %.0f MiB", (double) bytes / 1048576.0);
             return 1;
         }
-        {
+        if (bytes > 0) {
             const basalt::core::OnDevice on1(tp.dev);
             if (cudaMalloc(&tp.i8, bytes) != cudaSuccess ||
                 cudaMalloc(&tp.i8_q8_1, basalt::kernels::native_q8_1_bytes(8192)) != cudaSuccess) {
@@ -276,10 +278,26 @@ int weights(Context& context) {
                 return 1;
             }
         }
-        if (!dense_i8.place_tp2_pair(*context.model_file, wt, (uint8_t*) block0, i8_q8_1_0,
-                                     tp.wt, (uint8_t*) tp.i8, tp.i8_q8_1, tp.g_full, *context.reads, err)) {
-            basalt::log::error("basalt generate", "%s", err.c_str());
-            return 1;
+        if (bytes > 0) {
+            if (!dense_i8.place_tp2_pair(*context.model_file, wt, (uint8_t*) block0, i8_q8_1_0,
+                                         tp.wt, (uint8_t*) tp.i8, tp.i8_q8_1, tp.g_full, *context.reads, err)) {
+                basalt::log::error("basalt generate", "%s", err.c_str());
+                return 1;
+            }
+        } else {
+            // Native-fallback pack (Path 1, 2026-12-13): no int8 copies to shard — slice the GGUF projection
+            // blocks themselves across the two ranks, each card keeping its own half at the sharded shape.
+            if (!tp2_shard_native(wt, tp.g_full, 0, err)) {
+                basalt::log::error("basalt generate", "TP=2 rank 0 native shard: %s", err.c_str());
+                return 1;
+            }
+            {
+                const basalt::core::OnDevice on1(tp.dev);
+                if (!tp2_shard_native(tp.wt, tp.g_full, 1, err)) {
+                    basalt::log::error("basalt generate", "TP=2 rank 1 native shard: %s", err.c_str());
+                    return 1;
+                }
+            }
         }
         // Switch geometry to sharded per-rank TP=2 dimensions
         g = tp2_geometry(tp.g_full);
@@ -291,9 +309,14 @@ int weights(Context& context) {
             if (!basalt::core::check_all(tp.wt, g, e)) { e = "TP=2 rank 1 shape check: " + e; return false; }
             return true;
         });
-        basalt::log::info("basalt generate", "TP=2: sharded dense_i8 (%.0f MiB/GPU), GDN %lldK/%lldV, QSA %lldQ/%lldKV, shared_ff %lld",
-                          (double) bytes / 1048576.0, (long long) g.ssm_k_heads, (long long) g.ssm_v_heads,
-                          (long long) g.n_head, (long long) g.n_head_kv, (long long) g.ffn_width());
+        if (dense_i8.empty())
+            basalt::log::info("basalt generate", "TP=2: native GGUF fallback (pack has no dense_i8), GDN %lldK/%lldV, QSA %lldQ/%lldKV, shared_ff %lld",
+                              (long long) g.ssm_k_heads, (long long) g.ssm_v_heads,
+                              (long long) g.n_head, (long long) g.n_head_kv, (long long) g.ffn_width());
+        else
+            basalt::log::info("basalt generate", "TP=2: sharded dense_i8 (%.0f MiB/GPU), GDN %lldK/%lldV, QSA %lldQ/%lldKV, shared_ff %lld",
+                              (double) bytes / 1048576.0, (long long) g.ssm_k_heads, (long long) g.ssm_v_heads,
+                              (long long) g.n_head, (long long) g.n_head_kv, (long long) g.ffn_width());
     }
 
     // The fused hyper-connection read needs the layout where R lags by one pending write; the per-stage measurement
