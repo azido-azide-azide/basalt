@@ -192,9 +192,10 @@ bool rendezvous(std::atomic<uint64_t>* flag, int rank, uint64_t ep, const uint32
 // The pair's buffers. Both links: the abort and timeout words and the signals in one mapped pinned host region
 // (256 B cells, no false sharing), each rank's counters (my_epoch, arrive_cnt, local_ready) in its own VRAM. The
 // mailboxes a rank's peer writes (my_sig, my_recv_f32): with P2P in the rank's own VRAM, the peer writing through
-// peer access; with host memory in the region above the flag cells. A pair with an inbox of 65536 floats or more
-// (the verifier's) also carries the LM head's hand-off: the head signal cells, rank 0's top-k inbox, and rank 0's
-// local head scratch (head_epoch, head_arrive, head_r0_arg, head_row_arr on both ranks / rank 0).  A pair allocated
+// peer access; with host memory in the region above the flag cells. Every pair carries the head's epoch/signal pair
+// (head_epoch, head_sig, peer_head_sig, head_arrive): the verifier's LM head and the DFlash2 drafter's top-k lists
+// hand off over it.  A pair with an inbox of 65536 floats or more (the verifier's) additionally carries rank 0's
+// top-k inbox and the head scratch (head_r0_arg, head_row_arr on both ranks / rank 0).  A pair allocated
 // with sliced_elems > 0 (the prompt pair) instead carries the sliced all-reduce: the FP32 and BF16 receive areas
 // (in the region under host memory, in VRAM under P2P), a VRAM staging copy of this rank's columns for the sums
 // (host memory only: a kernel reading the region over PCIe would hold its SMs for the link's latency, a copy
@@ -260,10 +261,8 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
                 s.my_recv_sl = reinterpret_cast<float*>(sl_h[r]);
                 s.my_recv_ag = reinterpret_cast<uint16_t*>(ag_h[r]);
             }
-            if (head) {
-                s.head_sig = reinterpret_cast<uint64_t*>(h + 4 * cell + (size_t) r * cell);
-                if (r == 0) s.my_head_topk = reinterpret_cast<uint64_t*>(topk_h);
-            }
+            s.head_sig = reinterpret_cast<uint64_t*>(h + 4 * cell + (size_t) r * cell);   // every pair's head signal
+            if (head && r == 0) s.my_head_topk = reinterpret_cast<uint64_t*>(topk_h);
         }
         {
             const core::OnDevice on(dev);
@@ -287,6 +286,7 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
                  cudaMalloc((void**) &lr, 8) == cudaSuccess && cudaMemset(ep, 0, 8) == cudaSuccess &&
                  cudaMemset(ac, 0, 4) == cudaSuccess && cudaMemset(lr, 0, 8) == cudaSuccess &&
                  (!host && cudaMalloc((void**) &sig, 8) == cudaSuccess && cudaMemset(sig, 0, 8) == cudaSuccess &&
+                  cudaMalloc((void**) &hsig, 8) == cudaSuccess && cudaMemset(hsig, 0, 8) == cudaSuccess &&
                   cudaMalloc((void**) &recv, (size_t) TpSync::kSlots * max_f32_elems * sizeof(float)) ==
                       cudaSuccess);
             if (ok && prompt && !host)   // the staging copy: VRAM under both links, the sums read it, not the region
@@ -321,15 +321,12 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
                     }
                 }
             }
-            if (head) {   // the head's epoch/signal pair and rank 0's inbox and scratch
-                ok = ok && cudaMalloc((void**) &hep, 8) == cudaSuccess && cudaMalloc((void**) &har, 4) ==
-                               cudaSuccess && cudaMemset(hep, 0, 8) == cudaSuccess && cudaMemset(har, 0, 4) ==
-                           cudaSuccess;
-                if (ok && !host)
-                    ok = cudaMalloc((void**) &hsig, 8) == cudaSuccess && cudaMemset(hsig, 0, 8) == cudaSuccess;
+            // the head's epoch pair on every rank (the verifier's LM head and the drafter's top-k lists both use it)
+            ok = ok && cudaMalloc((void**) &hep, 8) == cudaSuccess && cudaMalloc((void**) &har, 4) == cudaSuccess &&
+                 cudaMemset(hep, 0, 8) == cudaSuccess && cudaMemset(har, 0, 4) == cudaSuccess;
+            if (ok && head) {   // rank 0's top-k inbox and the pair's head scratch
                 if (ok && !host && r == 0)
-                    ok = cudaMalloc((void**) &topk_d, topk) == cudaSuccess && cudaMemset(topk_d, 0, topk) ==
-                             cudaSuccess;
+                    ok = cudaMalloc((void**) &topk_d, topk) == cudaSuccess && cudaMemset(topk_d, 0, topk) == cudaSuccess;
                 if (ok && r == 0)
                     ok = cudaMalloc((void**) &r0arg, r0_bytes) == cudaSuccess &&
                          cudaMalloc((void**) &rrow, rrow_bytes) == cudaSuccess &&
@@ -350,21 +347,17 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
                 s.my_recv_sl = host ? s.my_recv_sl : recv_sl;
                 s.my_recv_ag = host ? s.my_recv_ag : recv_ag;
             }
-            if (head) {
-                s.head_epoch = hep;
-                s.head_arrive = har;
-                if (r == 0) {
-                    s.head_r0_arg = r0arg;
-                    s.head_row_arr = rrow;
-                }
+            s.head_epoch = hep;
+            s.head_arrive = har;
+            if (head && r == 0) {
+                s.head_r0_arg = r0arg;
+                s.head_row_arr = rrow;
             }
             if (!host) {
                 s.my_sig = sig;
                 s.my_recv_f32 = recv;
-                if (head) {
-                    s.head_sig = hsig;
-                    if (r == 0) s.my_head_topk = topk_d;
-                }
+                s.head_sig = hsig;
+                if (head && r == 0) s.my_head_topk = topk_d;
             }
         }
     }
@@ -381,10 +374,8 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
             pair[r].peer_sl_sent_ev[i] = pair[1 - r].sl_sent_ev[i];
             pair[r].peer_sl_sum_ev[i] = pair[1 - r].sl_sum_ev[i];
         }
-        if (head) {
-            pair[r].peer_head_sig = pair[1 - r].head_sig;
-            pair[r].peer_head_topk = pair[0].my_head_topk;   // rank 0 reads its own inbox; rank 1 pushes into it
-        }
+        pair[r].peer_head_sig = pair[1 - r].head_sig;
+        if (head) pair[r].peer_head_topk = pair[0].my_head_topk;   // rank 0 reads its own inbox; rank 1 pushes into it
     }
     return true;
 }
