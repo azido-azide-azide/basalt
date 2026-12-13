@@ -73,6 +73,8 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
         }
         if (dense_pack && !srcs.experts.empty())
             return fatal_start_error(o.model + " is a dense model (no expert_count) and has an experts section");
+        if (o.gpus.mode == basalt::program::GpuMode::Tensor)
+            return fatal_start_error(o.model + ": gpu-mode tensor needs the TP pair path; it is not landed on this branch yet");
         const bool has_mtp = !srcs.mtp_dense.empty() && !srcs.mtp_dense_index.empty() && !srcs.mtp_experts.empty();
         // the DMTP drafter: the MTP proposes T1 and the pack's dmtp section drafts T2..T7 behind it; it takes precedence
         // over the plain block drafter's auto-pick (the taps are read on the card that runs the whole stack, so no split)
