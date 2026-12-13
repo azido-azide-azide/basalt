@@ -180,7 +180,11 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
         if (!o.serve)
             return fatal_start_error("gpu-mode tensor runs Qwen4 with --serve");
         if (dense_i8.empty() || !basalt::core::hc_fp8_loaded())
-            return fatal_start_error("gpu-mode tensor requires a pack with dense_i8 and hc_fp8 (e.g. Qwen4-35B-A3B-NVFP4)");
+            // Path 1 (2026-12-13): a pack without the int8 projection copies and the FP8 hyper-connections serves
+            // from its native GGUF blocks (and BF16/int8 hc forms) — the same optional treatment as one-card mode.
+            // The int8/FP8 path stays exactly as it is for packs that carry them.
+            basalt::log::info("basalt generate",
+                              "gpu-mode tensor: pack has no dense_i8/hc_fp8; projections and hyper-connections fall back to native GGUF blocks");
         tp.active = true;
         tp.dev = o.gpus.cards[1].device;
         // both halves run the main card's kernels: any two cards of the build's architecture
