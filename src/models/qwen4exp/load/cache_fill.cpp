@@ -6,7 +6,11 @@
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
 #include "split_budget.hpp"
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <mutex>
 #include <thread>
 
 namespace basalt::models::qwen4exp::generate {
@@ -409,6 +413,190 @@ int cache_fill(Context& context) {
             if (stp->cache.slot_of(pr.first, pr.second) >= 0)
                 cache_fill_bytes += basalt::kernels::cpu::expert_layout().blob_size(pr.first, pr.second);
 
+    // ---- TP=2: rank 1's cache.  Rank 0's dealt experts went in through the normal profile path above (`profile`
+    // is rank 0's half of the deal and xcache is filled from it, slot 0 verified by the same after hook), so this
+    // branch fills only rank 1.  The deal gives every expert WHOLE to the card it named, so the loader deals whole
+    // blobs - the upstream sliced loader's shape (two pinned staging buffers x kBatch blobs, a persistent worker
+    // pool, async H2D with per-buffer events, slot 0 verified against a fresh read) with each blob uploaded whole
+    // to its owning rank, onto rank 1's stream.
+    if (context.tp != nullptr && context.tp->active) {
+        auto& tp = *context.tp;
+        const auto& lay = basalt::kernels::cpu::expert_layout();
+        // tensor mode holds every expert on its card: rank 0's cache must cover its whole deal
+        if (xcache.slots() < (int64_t) profile.size()) {
+            basalt::log::error("basalt generate", "gpu-mode tensor: CUDA0 fits %lld of the %zu experts it must hold; lower "
+                               "vram-reserve-mib, max-context or max-running", (long long) xcache.slots(), profile.size());
+            return 1;
+        }
+        if (tp.profile.empty() || srcp == nullptr) {
+            basalt::log::error("basalt generate", "TP=2 rank 1: no experts were dealt to it (or no expert source)");
+            return 1;
+        }
+        const basalt::core::OnDevice on1(tp.dev);   // open_sized checks and allocates against THIS card
+        std::vector<int64_t> sized;
+        sized.reserve(tp.profile.size());
+        uint64_t rank1_bytes = 0;
+        for (const auto& pr : tp.profile) {
+            sized.push_back((int64_t) lay.blob_size(pr.first, pr.second));
+            rank1_bytes += lay.blob_size(pr.first, pr.second);
+        }
+        if (!tp.cache.open_sized(sized, g.n_layers, g.n_expert, err)) {
+            basalt::log::error("basalt generate", "TP=2 rank 1 expert cache: %s", err.c_str());
+            return 1;
+        }
+        {
+            // admit in profile order: slots are handed out in arrival order and `sized` sized them in the same
+            // order, so profile[i] lands in the slot sized for it
+            const int64_t n_exp = (int64_t) tp.profile.size();
+            std::vector<int32_t> slots1((size_t) n_exp);
+            for (int64_t i = 0; i < n_exp; ++i) {
+                slots1[(size_t) i] = tp.cache.admit(tp.profile[(size_t) i].first, tp.profile[(size_t) i].second);
+                if (slots1[(size_t) i] == basalt::core::kNotResident) {
+                    basalt::log::error("basalt generate", "TP=2 rank 1 cache admit failed at expert %lld/%lld",
+                                       (long long) i, (long long) n_exp);
+                    return 1;
+                }
+            }
+            constexpr int kBatch = 16;
+            const size_t stride = (size_t) lay.max_blob;   // one blob's room in a staging buffer (the widest)
+            uint8_t* stage[2] = {nullptr, nullptr};
+            cudaEvent_t ev[2] = {nullptr, nullptr};
+            bool ok = true;
+            for (int b = 0; b < 2 && ok; ++b)
+                ok = cudaMallocHost(&stage[b], (size_t) kBatch * stride) == cudaSuccess;
+            ok = ok && cudaEventCreateWithFlags(&ev[0], cudaEventDisableTiming) == cudaSuccess &&
+                 cudaEventCreateWithFlags(&ev[1], cudaEventDisableTiming) == cudaSuccess;
+            if (!ok) {
+                basalt::log::error("basalt generate", "TP=2 rank 1 loader: failed to allocate pinned staging/events");
+                return 1;
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            const int n_threads = std::max(1, std::min(8, (int) std::thread::hardware_concurrency()));
+            // Persistent worker pool: a batch's whole blobs are copied from the source into the pinned staging
+            // buffer by the pool, then the batch goes to the card as one set of async copies on rank 1's stream.
+            std::mutex mu;
+            std::condition_variable cv_go, cv_done;
+            int64_t cur_begin = 0, cur_cnt = 0;
+            int cur_buf = 0, epoch = 0, done_workers = 0;
+            bool stop = false;
+            std::atomic<bool> copy_ok{true};
+            std::vector<std::thread> workers;
+            workers.reserve((size_t) n_threads);
+            for (int tid = 0; tid < n_threads; ++tid) {
+                workers.emplace_back([&, tid] {
+                    int seen = 0;
+                    for (;;) {
+                        int64_t b0 = 0, cnt = 0;
+                        int buf = 0;
+                        {
+                            std::unique_lock<std::mutex> lk(mu);
+                            cv_go.wait(lk, [&] { return stop || epoch != seen; });
+                            if (stop) return;
+                            seen = epoch;
+                            b0 = cur_begin;
+                            cnt = cur_cnt;
+                            buf = cur_buf;
+                        }
+                        for (int64_t k = tid; k < cnt && copy_ok.load(std::memory_order_relaxed); k += n_threads) {
+                            const auto [l, e] = tp.profile[(size_t) (b0 + k)];
+                            const uint8_t* full = srcp->blob(l, e);
+                            if (full == nullptr) {
+                                copy_ok.store(false, std::memory_order_relaxed);
+                                break;
+                            }
+                            std::memcpy(stage[buf] + (size_t) k * stride, full,
+                                        (size_t) lay.blob_size(l, e));
+                        }
+                        {
+                            std::lock_guard<std::mutex> lk(mu);
+                            if (++done_workers == n_threads) cv_done.notify_one();
+                        }
+                    }
+                });
+            }
+            bool ev_live[2] = {false, false};
+            for (int64_t i = 0, bi = 0; i < n_exp && ok; i += kBatch, ++bi) {
+                const int buf = (int) (bi & 1);
+                const int64_t cnt = std::min<int64_t>(kBatch, n_exp - i);
+                // a buffer is reused two batches later: its last upload must have landed before the pool writes it again
+                if (ev_live[buf] && cudaEventSynchronize(ev[buf]) != cudaSuccess) {
+                    ok = false;
+                    break;
+                }
+                {
+                    std::lock_guard<std::mutex> lk(mu);
+                    cur_begin = i;
+                    cur_cnt = cnt;
+                    cur_buf = buf;
+                    done_workers = 0;
+                    ++epoch;
+                }
+                cv_go.notify_all();
+                {
+                    std::unique_lock<std::mutex> lk(mu);
+                    cv_done.wait(lk, [&] { return done_workers == n_threads; });
+                }
+                if (!copy_ok.load(std::memory_order_relaxed)) {
+                    ok = false;
+                    break;
+                }
+                for (int64_t k = 0; k < cnt && ok; ++k) {
+                    const auto pr = tp.profile[(size_t) (i + k)];
+                    const size_t nb = (size_t) lay.blob_size(pr.first, pr.second);
+                    ok = cudaMemcpyAsync(tp.cache.device_slot(slots1[(size_t) (i + k)]),
+                                         stage[buf] + (size_t) k * stride, nb, cudaMemcpyHostToDevice,
+                                         tp.stream) == cudaSuccess;
+                }
+                ok = ok && cudaEventRecord(ev[buf], tp.stream) == cudaSuccess;
+                ev_live[buf] = true;
+            }
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                stop = true;
+            }
+            cv_go.notify_all();
+            for (auto& w : workers) w.join();
+            ok = ok && cudaStreamSynchronize(tp.stream) == cudaSuccess;
+            cudaEventDestroy(ev[0]);
+            cudaEventDestroy(ev[1]);
+            for (int b = 0; b < 2; ++b)
+                if (stage[b]) cudaFreeHost(stage[b]);
+            if (!ok) {
+                basalt::log::error("basalt generate", "TP=2 rank 1 loader: upload failed");
+                return 1;
+            }
+            tp.cache.note_filled(n_exp);
+            cache_fill_bytes += rank1_bytes;   // what rank 1's card actually took, counted with rank 0's pass
+            // **AND SLOT 0 IS READ BACK AND COMPARED** on rank 1 against a fresh read of the pack - the check the
+            // profile path runs for rank 0's cache, on the other card
+            {
+                const auto [l0, e0] = tp.profile[0];
+                std::vector<uint8_t> ref((size_t) lay.blob_size(l0, e0));
+                if (!srcp->copy_blob(l0, e0, ref.data())) {
+                    basalt::log::error("basalt generate", "TP=2 rank 1 verify: cannot read slot 0 source");
+                    return 1;
+                }
+                if (!tp.cache.verify_slot(slots1[0], ref.data(), err, (int64_t) lay.blob_size(l0, e0))) {
+                    basalt::log::error("basalt generate", "TP=2 rank 1 verify_slot: %s", err.c_str());
+                    return 1;
+                }
+            }
+            const double load_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            size_t fb0 = 0, tb0 = 0, fb1 = 0, tb1 = 0;
+            {
+                const basalt::core::OnDevice on0(0);
+                basalt::core::gpu_mem_info(&fb0, &tb0);
+            }
+            basalt::core::gpu_mem_info(&fb1, &tb1);
+            basalt::log::info("basalt generate",
+                              "TP=2 MoE dealt & uploaded %lld whole experts (%.2f GiB) to CUDA%d in %.2fs (%.1f GB/s); "
+                              "slot 0 verified on both ranks (rank 1 here, rank 0's with the start's pass); free VRAM "
+                              "CUDA0 %.2f GiB, CUDA%d %.2f GiB",
+                              (long long) n_exp, (double) rank1_bytes / 1073741824.0, tp.dev, load_s,
+                              (double) rank1_bytes / 1e9 / std::max(load_s, 1e-6), tp.dev,
+                              (double) fb0 / 1073741824.0, tp.dev, (double) fb1 / 1073741824.0);
+        }
+    }
     context.cache_fill_bytes = &cache_fill_bytes;
     context.peer_split_bytes = peer_split_bytes;
     context.peer_expert_room = peer_expert_room;
