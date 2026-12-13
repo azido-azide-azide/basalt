@@ -259,6 +259,36 @@ int main() {
         CHECK_EQ(owners(deal_experts(eq, {0, 0, 0}, {0.3, 0.3, 0.4})), "--------");
     }
     {
+        // tensor mode: experts dealt WHOLE, interleaved by activity rank — equal count per card and an equal hot+cold
+        // mix (rank r -> card r % n). The activity source is the engine's heat (rank_learned_profile's order); the test
+        // supplies heat directly.
+        auto owners = [](const std::vector<int>& o) {
+            std::string s;
+            for (int x : o) s += x < 0 ? std::string("-") : std::to_string(x);
+            return s;
+        };
+        // equal heat: index order, strict round-robin -> alternating, equal counts
+        const std::vector<uint64_t> eq(8, 10);
+        const std::vector<double> h_eq(8, 1.0);
+        CHECK_EQ(owners(deal_experts_interleaved(eq, h_eq, {10000, 10000}, 2)), "01010101");
+        // distinct heat in index order: same alternating deal, counts stay equal
+        const std::vector<uint64_t> b8(8, 10);
+        const std::vector<double> h8 = {8, 7, 6, 5, 4, 3, 2, 1};
+        CHECK_EQ(owners(deal_experts_interleaved(b8, h8, {10000, 10000}, 2)), "01010101");
+        // heat out of index order: the RANK seats the deal, not the index; hottest->card0, 2nd->card1, ...
+        const std::vector<uint64_t> b6(6, 10);
+        const std::vector<double> h6 = {10, 1, 9, 2, 8, 3};   // rank order: 0,2,4,5,3,1
+        CHECK_EQ(owners(deal_experts_interleaved(b6, h6, {10000, 10000}, 2)), "011001");
+        // room-aware: the expert whose seat is full moves to the next card that fits
+        CHECK_EQ(owners(deal_experts_interleaved({100, 10}, {1, 1}, {50, 100}, 2)), "10");
+        // no card fits: -1
+        CHECK_EQ(owners(deal_experts_interleaved({100}, {1}, {50, 50}, 2)), "-");
+        // three cards: round-robin over the ranks
+        const std::vector<uint64_t> b9(9, 10);
+        const std::vector<double> h9(9, 1.0);
+        CHECK_EQ(owners(deal_experts_interleaved(b9, h9, {1000, 1000, 1000}, 3)), "012012012");
+    }
+    {
         // the refusal of a peer that would hold nothing
         GpuCards c = two(GpuMode::Peer);
         CHECK_EQ(peer_holds_nothing(c, 1, "the main card holds every expert"),
