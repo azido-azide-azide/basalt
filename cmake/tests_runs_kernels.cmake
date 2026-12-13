@@ -346,6 +346,13 @@ target_include_directories(gdn_head_split_parity PRIVATE ${_gpu_include_director
 target_link_libraries(gdn_head_split_parity PRIVATE model_qwen4exp_kernels artifact ${_gpu_runtime_target})
 basalt_gpu_test(NAME gdn_head_split_parity COMMAND gdn_head_split_parity)
 set_tests_properties(gdn_head_split_parity PROPERTIES SKIP_RETURN_CODE 77)
+# the TP link's FP32 all-reduce on both links against a host reference, bitwise on both ranks (GPU, synthetic,
+# no model; exits 77 with fewer than two cards)
+add_executable(tp_link_parity tests/models/qwen4exp/kernels/tp_link_parity.cu)
+target_include_directories(tp_link_parity PRIVATE ${_gpu_include_directories})
+target_link_libraries(tp_link_parity PRIVATE kernels artifact ${_gpu_runtime_target})
+basalt_gpu_test(NAME tp_link_parity COMMAND tp_link_parity)
+set_tests_properties(tp_link_parity PROPERTIES SKIP_RETURN_CODE 77)
 # the peer table update by kernel and the counter zeroing against the span copy and memset they replace, bitwise
 # (GPU, synthetic, no model; --bench times each behind a burst of expert copies on another stream)
 add_executable(dm_table_put_parity tests/models/qwen4exp/kernels/dm_table_put_parity.cpp)

@@ -174,6 +174,12 @@ target_include_directories(multi_gpu_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/in
 target_link_libraries(multi_gpu_test PRIVATE warnings)
 basalt_cpu_test(NAME multi_gpu_test COMMAND multi_gpu_test)
 set_tests_properties(multi_gpu_test PROPERTIES TIMEOUT 60)
+# the TP link's pure host logic: inbox piece splitting, the ring's slots (CPU; the link itself is tp_link_parity, GPU)
+add_executable(tp_link_test tests/model/tp_link_test.cpp)
+target_include_directories(tp_link_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(tp_link_test PRIVATE warnings)
+basalt_cpu_test(NAME tp_link_test COMMAND tp_link_test)
+set_tests_properties(tp_link_test PROPERTIES TIMEOUT 60)
 
 add_executable(stage_tuner_test tests/model/stage_tuner_test.cpp src/model/stage_tuner.cpp)
 target_include_directories(stage_tuner_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
