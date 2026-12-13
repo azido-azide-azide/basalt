@@ -512,4 +512,19 @@ bool WeightTable::set_native(const std::string& name, const void* data, int type
     return true;
 }
 
+bool WeightTable::set_shape(const std::string& name, int64_t ne0, int64_t ne1, const void* data, uint64_t bytes) {
+    const auto it = table_.find(name);
+    if (it == table_.end()) return false;
+    WeightRef& r = it->second;
+    r.ne0 = ne0;
+    r.ne1 = ne1;
+    r.elements = ne0 * (ne1 > 0 ? ne1 : 1);
+    if (data != nullptr) {
+        r.data = data;
+        r.resident = true;
+    }
+    if (bytes > 0) r.bytes = bytes;
+    return true;
+}
+
 }  // namespace basalt::core
