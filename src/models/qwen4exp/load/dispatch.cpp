@@ -152,6 +152,7 @@ int dispatch(Context& context) {
     if (o.serve) {
         // read before the declaration below: inside its initializer `context` names the serve context itself
         const uint64_t window_arena_planned = context.window_arena_planned;
+        engine_local::TpPeer& tp_peer = *context.tp;
         basalt::models::qwen4exp::serve::Context context{
             .o = o,
             .ppl_base = ppl_base,
@@ -183,6 +184,7 @@ int dispatch(Context& context) {
             .vis_enc = vis_enc,
             .stages = stages,
             .last_st = last_st,
+            .tp = tp_peer,
             .stage_of = stage_of,
             .profile_all = profile_all,
             .kv_floor = kv_floor,

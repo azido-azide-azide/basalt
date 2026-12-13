@@ -5,6 +5,7 @@
 #include "basalt/model/stage_tuner.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "dense_i8.hpp"
+#include "engine_local.hpp"
 #include "helpers.hpp"
 #include "basalt/models/qwen4exp/decode/dflash2.hpp"
 #include "basalt/models/qwen4exp/decode/dmtp.hpp"
@@ -33,6 +34,7 @@ struct Context {
     bool* split_same = nullptr;
     const DenseI8* dense_i8 = nullptr;   ///< the int8 projections by layer (meta.dense_i8)
     LayerSplit* split = nullptr;   ///< gpu-mode split: the stages' cut, behind the shared SplitHooks driver
+    engine_local::TpPeer* tp = nullptr;   ///< gpu-mode tensor: rank 1's side (nullptr: the mode is not in play)
     bool* multi_gpu = nullptr;
     bool* pipe_batch_want = nullptr;
     const int* kPairMib0 = nullptr;
