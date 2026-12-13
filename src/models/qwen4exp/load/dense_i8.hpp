@@ -166,4 +166,13 @@ void tp2_split_cols(const uint8_t* full, uint64_t in, uint64_t out, DenseI8::Sha
 bool tp2_shard_arena_weights(basalt::core::WeightTable& wt, const basalt::core::ModelGeometry& g_full, int rank, int dev,
                              void*& out_buf, std::string& err);
 
+/// The TP=2 native fallback (Path 1, 2026-12-13): a pack without meta.dense_i8 has no int8 copies for
+/// place_tp2_pair to shard, so this slices the pack's NATIVE GGUF projection blocks instead — every tensor
+/// shard_kind_of marks, at the same kinds and shapes — and re-points `wt` at this rank's half (overwrite_native +
+/// the sharded ne0/ne1). The full blocks stay in the arena (dead weight; the halves are separate device
+/// allocations). Runs on the rank's device (the caller's current device); `rank` is 0 or 1. Host slices, device
+/// halves; false with `err` on a shape the split cannot take.
+bool tp2_shard_native(basalt::core::WeightTable& wt, const basalt::core::ModelGeometry& g_full, int rank,
+                      std::string& err);
+
 }  // namespace basalt::models::qwen4exp

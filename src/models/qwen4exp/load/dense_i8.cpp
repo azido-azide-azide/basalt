@@ -1,9 +1,11 @@
 // src/models/qwen4exp/load/dense_i8.cpp - see dense_i8.hpp.
 #include "dense_i8.hpp"
 
+#include "basalt/core/device_copy.hpp"
 #include "basalt/core/loader.hpp"
 #include "basalt/core/weights.hpp"
 #include "basalt/kernels/native_mmvq.hpp"
+#include "basalt/log.hpp"
 #include "basalt/models/qwen4exp/decode/gdn_head_split.hpp"
 #include "basalt/models/qwen4exp/decode/layout.hpp"
 #include "basalt/models/qwen4exp/decode/native_dense.hpp"
@@ -145,6 +147,7 @@ bool DenseI8::place_tp2_pair(const basalt::core::ModelFile& mf, basalt::core::We
                              void* q8_1_0, basalt::core::WeightTable& wt1, uint8_t* block1, void* q8_1_1,
                              const basalt::core::ModelGeometry& g_full, basalt::core::LoadPlan& reads,
                              std::string& err) const {
+    if (t_.empty()) return true;   // native-fallback pack: no int8 copies to shard (weights.cpp skips the block anyway)
     // ---- validate every tensor's sharded shape and both tables BEFORE touching the file, so a bad pack
     // refuses before any read is queued
     std::vector<std::pair<uint64_t, uint64_t>> dims(t_.size());   // (codes bytes, scales bytes) per tensor
@@ -393,6 +396,127 @@ bool tp2_shard_arena_weights(basalt::core::WeightTable& wt, const basalt::core::
     }
     cudaDeviceSynchronize();
     cudaSetDevice(0);
+    return true;
+}
+
+bool tp2_shard_native(basalt::core::WeightTable& wt, const basalt::core::ModelGeometry& g_full, int rank,
+                      std::string& err) {
+    using namespace basalt::core;
+    const int HK = (int) g_full.ssm_k_heads, HV = (int) g_full.ssm_v_heads, S = (int) g_full.ssm_state_size;
+    if (rank != 0 && rank != 1) {
+        err = "tp2_shard_native: rank " + std::to_string(rank);
+        return false;
+    }
+    if (HK <= 0 || HV <= 0 || S <= 0 || HK % 2 != 0 || HV % 2 != 0) {
+        err = "tp2_shard_native: GDN heads " + std::to_string(HK) + "/" + std::to_string(HV) + " do not halve";
+        return false;
+    }
+    const GdnHeadSlice sl{HK, HV, S, rank * HK / 2, HK / 2};
+    // snapshot the names: overwrite_native mutates the table under all()
+    std::vector<std::string> names;
+    for (const auto& kv : wt.all()) names.push_back(kv.first);
+    size_t sliced = 0;
+    uint64_t half_total = 0;
+    std::vector<uint8_t> full, half;
+    for (const std::string& name : names) {
+        const DenseI8::ShardKind kind = DenseI8::shard_kind_of(name);
+        if (kind == DenseI8::ShardKind::Replicate) continue;
+        const WeightRef* ref = wt.find(name);
+        // a row served from elsewhere (an int8 copy, the head) has no native block to slice
+        if (ref == nullptr || ref->native_data == nullptr) continue;
+        const int type = ref->native_type;
+        const int64_t in = ref->ne0, out = ref->ne1;
+        const int64_t l = DenseI8::layer_of(name);
+        const bool qsa = l >= 0 && is_qsa_layer(g_full, l);
+        std::vector<GdnRun> runs;
+        int64_t in_sub = 0, out_sub = 0;
+        bool columns = false;
+        switch (kind) {
+            case DenseI8::ShardKind::RowGdnQkv:
+                if (qsa) continue;
+                runs = gdn_qkv_runs(sl);
+                in_sub = in;
+                out_sub = gdn_runs_len(runs);
+                break;
+            case DenseI8::ShardKind::RowGdnGate:
+                if (qsa) continue;
+                runs = gdn_vhead_runs(sl, S);
+                in_sub = in;
+                out_sub = gdn_runs_len(runs);
+                break;
+            case DenseI8::ShardKind::RowHalf:
+                runs = GdnRun{rank * (out / 2), out / 2};
+                in_sub = in;
+                out_sub = out / 2;
+                break;
+            case DenseI8::ShardKind::ColGdnOut:
+                if (qsa) continue;
+                runs = gdn_vhead_runs(sl, S);
+                if (in % 256 != 0 || gdn_runs_len(runs) != in / 2 || !gdn_slice_aligned(sl, 256)) {
+                    err = "tp2_shard_native: " + name + " value-head column runs do not fit the 256-block split";
+                    return false;
+                }
+                in_sub = in / 2;
+                out_sub = out;
+                columns = true;
+                break;
+            case DenseI8::ShardKind::ColHalf:
+                if (in % 512 != 0 || (in / 2) % 256 != 0) {
+                    err = "tp2_shard_native: " + name + " columns do not divide into 256-blocks";
+                    return false;
+                }
+                runs = GdnRun{rank * (in / 2), in / 2};
+                in_sub = in / 2;
+                out_sub = out;
+                columns = true;
+                break;
+            default:
+                continue;
+        }
+        // the geometry must halve exactly: a row kind owns half the rows, a column kind half the columns
+        if ((columns ? in_sub != in / 2 : out_sub != out / 2) || out % 2 != 0 || in % 2 != 0) {
+            err = "tp2_shard_native: " + name + " does not halve at the TP=2 geometry (" + std::to_string(out) + " x " +
+                  std::to_string(in) + ")";
+            return false;
+        }
+        const size_t row_bytes = (size_t) basalt::kernels::native_mmvq_weight_bytes(type, (int) in, 1);
+        if (row_bytes == 0 || out_sub <= 0 || in_sub <= 0) {
+            err = "tp2_shard_native: " + name + " has no usable shape (type " + std::to_string(type) + ")";
+            return false;
+        }
+        if (columns && row_bytes % (size_t) (in / 256) != 0) {
+            err = "tp2_shard_native: " + name + " type " + std::to_string(type) + " does not block into 256-column groups";
+            return false;
+        }
+        const size_t full_bytes = row_bytes * (size_t) out;
+        full.resize(full_bytes);
+        if (device_copy(full.data(), ref->native_data, full_bytes, cudaMemcpyDeviceToHost) != cudaSuccess) {
+            err = "tp2_shard_native: " + name + " download failed";
+            return false;
+        }
+        half.resize(full_bytes / 2);
+        if (columns)
+            gdn_gather_cols(full.data(), out, in, 256, row_bytes / (size_t) (in / 256), runs, half.data());
+        else
+            gdn_gather_rows(full.data(), row_bytes, runs, half.data());
+        void* dev_half = nullptr;
+        if (cudaMalloc(&dev_half, half.size()) != cudaSuccess) {
+            err = "tp2_shard_native: " + name + " half allocation failed";
+            return false;
+        }
+        if (device_copy(dev_half, half.data(), half.size(), cudaMemcpyHostToDevice) != cudaSuccess) {
+            err = "tp2_shard_native: " + name + " upload failed";
+            return false;
+        }
+        if (!wt.overwrite_native(name, dev_half, type, in_sub, out_sub, (uint64_t) half.size())) {
+            err = "tp2_shard_native: " + name + " rebind failed";
+            return false;
+        }
+        ++sliced;
+        half_total += half.size();
+    }
+    basalt::log::info("basalt generate", "TP=2 rank %d: native-sharded %zu projection tensors (%.0f MiB of halves)",
+                      rank, sliced, (double) half_total / 1048576.0);
     return true;
 }
 
