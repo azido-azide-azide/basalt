@@ -153,7 +153,13 @@ static void hc_fused_read_tile(const HcFusedArgs& a, void* stream, bool chain = 
         (a.w_gate_sh && (!a.w_router || !a.gate_sh || (reinterpret_cast<uintptr_t>(a.w_gate_sh) & 15u) != 0)) ||
         (a.xq_sh && !a.w_router) || (a.c_parts && (a.T != 1 || !a.apply || !a.c_w || a.c_k < 1 || a.c_k > 16)) ||
         ((a.i8_down == nullptr) != (a.i8_up == nullptr))) {
-        basalt::log::error("basalt", "hc_fused_read: invalid arguments or unsupported device");
+        basalt::log::error("basalt", "hc_fused_read: INVALID ARGS T=%u R=%p R_out=%p w_norm=%p w_down=%p w_up=%p lo=%p rs=%p mixed=%p xn=%p i8_down=%p i8_up=%p w_router=%p logits=%p ids=%p weights=%p w_gate_sh=%p gate_sh=%p xq_sh=%p pub_ctr=%p xq=%p c_parts=%p apply=%d bo_prev=%p inj_prev=%p inject_out=%p w_inject=%p inj_prev_eq_out=%d",
+            (unsigned)a.T, (const void*)a.R, (const void*)a.R_out, (const void*)a.w_norm, (const void*)a.w_down, (const void*)a.w_up,
+            (const void*)a.lo, (const void*)a.rs, (const void*)a.mixed, (const void*)a.xn, (const void*)a.i8_down, (const void*)a.i8_up,
+            (const void*)a.w_router, (const void*)a.logits, (const void*)a.ids, (const void*)a.weights, (const void*)a.w_gate_sh,
+            (const void*)a.gate_sh, (const void*)a.xq_sh, (const void*)a.pub_ctr, (const void*)a.xq, (const void*)a.c_parts,
+            (int)a.apply, (const void*)a.bo_prev, (const void*)a.inj_prev, (const void*)a.inject_out, (const void*)a.w_inject,
+            (int)(a.inj_prev == a.inject_out));
         std::exit(1);
     }
     HcLaunch L{};
