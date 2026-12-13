@@ -19,75 +19,13 @@
 #include <cstring>
 #include <thread>
 
+#include "tp_sync.cuh"
+
 namespace basalt::model {
 namespace {
 
-// A wait times out after ~10 s of clock: a window that spins this long is stuck, and the pair is failed and reset
-// (tp_sync_recover) rather than left spinning.
-constexpr uint64_t kTimeoutCycles = 15000000000ULL;
-
-__device__ __forceinline__ void st_wt_v4_f32(float4* p, float4 v) {
-    asm volatile("st.global.wt.v4.f32 [%0], {%1, %2, %3, %4};" :: "l"(p), "f"(v.x), "f"(v.y), "f"(v.z), "f"(v.w)
-                 : "memory");
-}
-__device__ __forceinline__ float4 ld_cg_v4_f32(const float4* p) {
-    float4 v;
-    asm volatile("ld.global.cg.v4.f32 {%0, %1, %2, %3}, [%4];"
-                 : "=f"(v.x), "=f"(v.y), "=f"(v.z), "=f"(v.w)
-                 : "l"(p)
-                 : "memory");
-    return v;
-}
-__device__ __forceinline__ void st_release_sys_u64(uint64_t* p, uint64_t v) {
-    asm volatile("st.release.sys.global.u64 [%0], %1;" ::"l"(p), "l"(v) : "memory");
-}
-__device__ __forceinline__ uint64_t ld_acquire_sys_u64(const uint64_t* p) {
-    uint64_t v;
-    asm volatile("ld.acquire.sys.global.u64 %0, [%1];" : "=l"(v) : "l"(p) : "memory");
-    return v;
-}
-__device__ __forceinline__ void st_release_gpu_u64(uint64_t* p, uint64_t v) {
-    asm volatile("st.release.gpu.global.u64 [%0], %1;" ::"l"(p), "l"(v) : "memory");
-}
-__device__ __forceinline__ uint64_t ld_acquire_gpu_u64(const uint64_t* p) {
-    uint64_t v;
-    asm volatile("ld.acquire.gpu.global.u64 %0, [%1];" : "=l"(v) : "l"(p) : "memory");
-    return v;
-}
-
-// A wait that sees the abort word or times out marks the pair failed (the host fails the window and resets it) and
-// raises the abort word, which ends every other wait of the pair on both cards at once.
-__device__ __forceinline__ void give_up(const uint32_t* abort_f, uint32_t* timeout_f) {
-    *reinterpret_cast<volatile uint32_t*>(timeout_f) = 1u;
-    atomicExch(const_cast<uint32_t*>(abort_f), 1u);
-    __threadfence_system();
-}
-
-__device__ __forceinline__ void spin_wait_sys(const uint64_t* sig, uint64_t target, const uint32_t* abort_f,
-                                              uint32_t* timeout_f) {
-    const uint64_t t0 = clock64();
-    uint32_t spins = 0;
-    while (ld_acquire_sys_u64(sig) < target) {
-        if ((++spins & 1023u) == 0u &&
-            (*reinterpret_cast<const volatile uint32_t*>(abort_f) != 0u || (clock64() - t0) > kTimeoutCycles)) {
-            give_up(abort_f, timeout_f);
-            return;
-        }
-    }
-}
-
-__device__ __forceinline__ void spin_wait_gpu(const uint64_t* sig, uint64_t target, const uint32_t* abort_f,
-                                              uint32_t* timeout_f) {
-    const uint64_t t0 = clock64();
-    uint32_t spins = 0;
-    while (ld_acquire_gpu_u64(sig) < target) {
-        if ((++spins & 1023u) == 0u &&
-            (*reinterpret_cast<const volatile uint32_t*>(abort_f) != 0u || (clock64() - t0) > kTimeoutCycles)) {
-            give_up(abort_f, timeout_f);
-            return;
-        }
-    }
-}
+// The flag/store/load helpers live in tp_sync.cuh, shared with tp_head.cu.
+using namespace tp_detail;
 
 // Single-block PUSH FP32 all-reduce: a decode-sized payload stays in registers between the push and the sum (up to
 // 8 float4 per thread; more than the inbox holds never reaches this kernel).
@@ -233,7 +171,9 @@ const char* tp_link_name(TpLink link) { return link == TpLink::P2P ? "P2P" : "ho
 // The pair's buffers. Both links: the abort and timeout words and the signals in one mapped pinned host region
 // (256 B cells, no false sharing), each rank's counters (my_epoch, arrive_cnt, local_ready) in its own VRAM. The
 // mailboxes a rank's peer writes (my_sig, my_recv_f32): with P2P in the rank's own VRAM, the peer writing through
-// peer access; with host memory in the region above the flag cells.
+// peer access; with host memory in the region above the flag cells. A pair with an inbox of 65536 floats or more
+// (the verifier's) also carries the LM head's hand-off: the head signal cells, rank 0's top-k inbox, and rank 0's
+// local head scratch (head_epoch, head_arrive, head_r0_arg, head_row_arr on both ranks / rank 0).
 bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, TpLink link, std::string& err) {
     pair[0] = TpSync{};
     pair[1] = TpSync{};
@@ -246,11 +186,16 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, T
         return false;
     }
     const bool host = link == TpLink::Host;
+    const bool head = max_f32_elems >= 65536;
     auto up = [](size_t b) { return (b + 255) & ~(size_t) 255; };
-    const size_t cell = 256;   // [abort][timeout][sig0][sig1], one 256 B cell each
-    const size_t words = 4 * cell;
+    const size_t cell = 256;   // [abort][timeout][sig0][sig1][hsig0][hsig1], one 256 B cell each
+    const size_t words = 6 * cell;
     const size_t inbox = up((size_t) TpSync::kSlots * max_f32_elems * sizeof(float));
-    const size_t total = words + (host ? 2 * inbox : 0);
+    const size_t topk = head
+                              ? up((size_t) TpSync::kSlots * TpSync::kHeadMaxT * TpSync::kHeadSub *
+                                   TpSync::kHeadMaxK * sizeof(uint64_t))
+                              : 0;
+    const size_t total = words + (host ? 2 * inbox + topk : 0);
     uint8_t* h = nullptr;
     {
         const core::OnDevice on(dev0);
@@ -275,6 +220,10 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, T
         if (host) {
             s.my_sig = reinterpret_cast<uint64_t*>(h + 2 * cell + (size_t) r * cell);
             s.my_recv_f32 = reinterpret_cast<float*>(h + words + (size_t) r * inbox);
+            if (head) {
+                s.head_sig = reinterpret_cast<uint64_t*>(h + 4 * cell + (size_t) r * cell);
+                if (r == 0) s.my_head_topk = reinterpret_cast<uint64_t*>(h + words + 2 * inbox);
+            }
         }
         {
             const core::OnDevice on(dev);
@@ -283,12 +232,35 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, T
             uint64_t* lr = nullptr;
             uint64_t* sig = nullptr;
             float* recv = nullptr;
-            const bool ok = cudaMalloc((void**) &ep, 8) == cudaSuccess && cudaMalloc((void**) &ac, 4) == cudaSuccess &&
-                            cudaMalloc((void**) &lr, 8) == cudaSuccess && cudaMemset(ep, 0, 8) == cudaSuccess &&
-                            cudaMemset(ac, 0, 4) == cudaSuccess && cudaMemset(lr, 0, 8) == cudaSuccess &&
-                            (!host && cudaMalloc((void**) &sig, 8) == cudaSuccess && cudaMemset(sig, 0, 8) == cudaSuccess &&
-                             cudaMalloc((void**) &recv, (size_t) TpSync::kSlots * max_f32_elems * sizeof(float)) ==
-                                 cudaSuccess);
+            uint64_t* hsig = nullptr;
+            uint64_t* hep = nullptr;
+            uint32_t* har = nullptr;
+            uint64_t* topk_d = nullptr;
+            uint64_t* r0arg = nullptr;
+            uint32_t* rrow = nullptr;
+            const size_t r0_bytes = (size_t) TpSync::kHeadMaxT * TpSync::kHeadSub * sizeof(uint64_t);
+            const size_t rrow_bytes = (size_t) TpSync::kHeadMaxT * sizeof(uint32_t);
+            bool ok = cudaMalloc((void**) &ep, 8) == cudaSuccess && cudaMalloc((void**) &ac, 4) == cudaSuccess &&
+                      cudaMalloc((void**) &lr, 8) == cudaSuccess && cudaMemset(ep, 0, 8) == cudaSuccess &&
+                      cudaMemset(ac, 0, 4) == cudaSuccess && cudaMemset(lr, 0, 8) == cudaSuccess &&
+                      (!host && cudaMalloc((void**) &sig, 8) == cudaSuccess && cudaMemset(sig, 0, 8) == cudaSuccess &&
+                       cudaMalloc((void**) &recv, (size_t) TpSync::kSlots * max_f32_elems * sizeof(float)) ==
+                           cudaSuccess);
+            if (head) {   // the head's epoch/signal pair and rank 0's inbox and scratch
+                ok = ok && cudaMalloc((void**) &hep, 8) == cudaSuccess && cudaMalloc((void**) &har, 4) ==
+                               cudaSuccess && cudaMemset(hep, 0, 8) == cudaSuccess && cudaMemset(har, 0, 4) ==
+                           cudaSuccess;
+                if (ok && !host)
+                    ok = cudaMalloc((void**) &hsig, 8) == cudaSuccess && cudaMemset(hsig, 0, 8) == cudaSuccess;
+                if (ok && !host && r == 0)
+                    ok = cudaMalloc((void**) &topk_d, topk) == cudaSuccess && cudaMemset(topk_d, 0, topk) ==
+                             cudaSuccess;
+                if (ok && r == 0)
+                    ok = cudaMalloc((void**) &r0arg, r0_bytes) == cudaSuccess &&
+                         cudaMalloc((void**) &rrow, rrow_bytes) == cudaSuccess &&
+                         cudaMemset(r0arg, 0, r0_bytes) == cudaSuccess && cudaMemset(rrow, 0, rrow_bytes) ==
+                             cudaSuccess;
+            }
             if (!ok) {
                 (void) cudaGetLastError();
                 err = "tp_sync_alloc: cannot allocate the sync buffers on CUDA" + std::to_string(dev);
@@ -297,9 +269,21 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, T
             s.my_epoch = ep;
             s.arrive_cnt = ac;
             s.local_ready = lr;
+            if (head) {
+                s.head_epoch = hep;
+                s.head_arrive = har;
+                if (r == 0) {
+                    s.head_r0_arg = r0arg;
+                    s.head_row_arr = rrow;
+                }
+            }
             if (!host) {
                 s.my_sig = sig;
                 s.my_recv_f32 = recv;
+                if (head) {
+                    s.head_sig = hsig;
+                    if (r == 0) s.my_head_topk = topk_d;
+                }
             }
         }
     }
@@ -307,6 +291,12 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, T
     pair[1].peer_sig = pair[0].my_sig;
     pair[0].peer_recv_f32 = pair[1].my_recv_f32;
     pair[1].peer_recv_f32 = pair[0].my_recv_f32;
+    if (head) {
+        pair[0].peer_head_sig = pair[1].head_sig;
+        pair[1].peer_head_sig = pair[0].head_sig;
+        pair[0].peer_head_topk = pair[0].my_head_topk;   // rank 0 reads its own inbox; the field documents the pair
+        pair[1].peer_head_topk = pair[0].my_head_topk;   // rank 1 pushes into rank 0's inbox
+    }
     return true;
 }
 
@@ -323,6 +313,12 @@ void tp_sync_free(TpSync pair[2]) {
                 if (s.my_sig) cudaFree(s.my_sig);
                 if (s.my_recv_f32) cudaFree(s.my_recv_f32);
             }
+            if (s.head_epoch) cudaFree(s.head_epoch);
+            if (s.head_arrive) cudaFree(s.head_arrive);
+            if (s.head_r0_arg) cudaFree(s.head_r0_arg);
+            if (s.head_row_arr) cudaFree(s.head_row_arr);
+            if (s.link == TpLink::P2P && s.head_sig) cudaFree(s.head_sig);
+            if (s.link == TpLink::P2P && s.my_head_topk) cudaFree(s.my_head_topk);
         }
     }
     if (pair[0].h_region) {
@@ -382,8 +378,17 @@ bool tp_sync_recover(TpSync pair[2], int wait_ms, std::string& err) {
         if (s.arrive_cnt) cudaMemset(s.arrive_cnt, 0, 4);
         if (s.local_ready) cudaMemset(s.local_ready, 0, 8);
         if (s.link == TpLink::P2P && s.my_sig) cudaMemset(s.my_sig, 0, 8);
+        // the head's counters and inboxes go back to zero too (a stale key or arrival would corrupt the next merge)
+        if (s.head_epoch) cudaMemset(s.head_epoch, 0, 8);
+        if (s.head_arrive) cudaMemset(s.head_arrive, 0, 4);
+        if (s.head_row_arr) cudaMemset(s.head_row_arr, 0, (size_t) TpSync::kHeadMaxT * sizeof(uint32_t));
+        if (s.rank == 0 && s.my_head_topk)
+            cudaMemset(s.my_head_topk, 0,
+                       (size_t) TpSync::kSlots * TpSync::kHeadMaxT * TpSync::kHeadSub * TpSync::kHeadMaxK *
+                           sizeof(uint64_t));
+        if (s.head_sig) cudaMemset(s.head_sig, 0, 8);
     }
-    if (pair[0].h_region) std::memset(pair[0].h_region, 0, 4 * 256);   // abort, timeout, sig0, sig1 (inboxes keep their bytes: overwritten before the signal)
+    if (pair[0].h_region) std::memset(pair[0].h_region, 0, 6 * 256);   // abort, timeout, sig0, sig1, hsig0, hsig1 (inboxes keep their bytes: overwritten before the signal)
     return true;
 }
 
