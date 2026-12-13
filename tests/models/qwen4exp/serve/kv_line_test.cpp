@@ -35,5 +35,7 @@ int main() {
     check(!usage_counts_wanted(1, 1, true, true, 0), "split, all experts resident, no elastic KV: no usage counts");
     check(usage_counts_wanted(1, 1, false, false, 0), "one card, experts not all resident: usage counted (upstream)");
     check(!usage_counts_wanted(1, 0, true, true, 64), "split with elastic KV, no adaptive swaps: no usage counts");
+    check(usage_counts_wanted(0, 0, true, false, 0, true), "tensor mode: usage counted as the re-deal signal");
+    check(!usage_counts_wanted(0, 0, true, false, 0), "the tensor flag off leaves the behaviour unchanged");
     return failures ? 1 : 0;
 }
