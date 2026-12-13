@@ -24,6 +24,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -448,6 +449,49 @@ bool Verifier::ar_plan_intact(std::string& err) {
     if (!ar_on() || ar_forced_ || h_plan_err_ == nullptr || *(volatile uint32_t*) h_plan_err_ == 0) return true;
     *(volatile uint32_t*) h_plan_err_ = 0;   // the table changed under the window
     err = "verify: the zero-doorbell plan met an expert that is not in VRAM (the residency table changed during the window)";
+    // diagnostics: which entry the plan rejected, and whether the host mirror and the device table agree
+    const uint32_t* e = (const uint32_t*) h_plan_err_;
+    {
+        char buf[256];
+        int len = snprintf(buf, sizeof(buf), " [first bad entry j=%u eid=%u res=%u n=%u n_expert=%u", (unsigned) e[1],
+                           (unsigned) e[2], (unsigned) e[3], (unsigned) e[4], (unsigned) e[5]);
+        const int64_t ne = g_ != nullptr ? g_->n_expert : 0;
+        if (hits_.h_res != nullptr && ne > 0) {
+            int32_t lo = 0x7fffffff;
+            int64_t neg = 0, tot = 0;
+            const int64_t lb = lb_, le = le_ < 0 ? g_->n_layers : le_;
+            for (int64_t l = lb; l < le; ++l)
+                for (int64_t x = 0; x < ne; ++x) {
+                    const int32_t v = hits_.h_res[l * ne + x];
+                    if (v < 0) ++neg;
+                    ++tot;
+                    lo = std::min(lo, v);
+                }
+            len += snprintf(buf + len, sizeof(buf) - (size_t) len, "; host table [%lld,%lld): min=%d neg=%lld/%lld",
+                            (long long) lb, (long long) le, lo, (long long) neg, (long long) tot);
+        }
+        if (hits_.d_res != nullptr && ne > 0) {   // the device table the plan read, layer by layer
+            const int64_t lb = lb_, le = le_ < 0 ? g_->n_layers : le_;
+            std::vector<int32_t> back((size_t) (le - lb) * (size_t) ne);
+            if (cudaMemcpy(back.data(), hits_.d_res + lb * ne, (size_t) back.size() * 4, cudaMemcpyDeviceToHost) ==
+                cudaSuccess) {
+                int64_t neg = 0, mismatch = 0;
+                long long first_mm = -1;
+                for (size_t i = 0; i < back.size(); ++i) {
+                    if (back[i] < 0) ++neg;
+                    if (hits_.h_res != nullptr && hits_.h_res[lb * ne + (int64_t) i] != back[i]) {
+                        ++mismatch;
+                        if (first_mm < 0) first_mm = (long long) i;
+                    }
+                }
+                len += snprintf(buf + len, sizeof(buf) - (size_t) len,
+                                "; device table: neg=%lld/%zu mismatch-vs-host=%lld (first at +%lld)", (long long) neg,
+                                back.size(), (long long) mismatch, first_mm);
+            }
+        }
+        len += snprintf(buf + len, sizeof(buf) - (size_t) len, "]");
+        err += buf;
+    }
     return false;
 }
 

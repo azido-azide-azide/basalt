@@ -299,6 +299,21 @@ int token_path(Context& context) {
                 basalt::log::error("basalt generate", "TP=2 rank 1 residency table failed");
                 return 1;
             }
+            {   // the zero-doorbell graph plans from the device table: read it back and verify it took
+                std::vector<int32_t> back(tp.host_res.size());
+                if (cudaMemcpy(back.data(), tp.d_res, tp.host_res.size() * sizeof(int32_t), cudaMemcpyDeviceToHost) ==
+                    cudaSuccess) {
+                    int64_t neg = 0, mismatch = 0;
+                    for (size_t i = 0; i < back.size(); ++i) {
+                        if (back[i] < 0) ++neg;
+                        if (back[i] != tp.host_res[i]) ++mismatch;
+                    }
+                    if (neg > 0 || mismatch > 0)
+                        basalt::log::warn("basalt generate",
+                                          "TP=2 rank 1 residency table readback: %lld negative, %lld differ from host",
+                                          (long long) neg, (long long) mismatch);
+                }
+            }
             basalt::log::info("basalt generate", "TP=2 MoE residency: rank 0 %lld + rank 1 %lld half-experts (100%% resident on both GPUs, 0 misses)",
                               (long long) resident, (long long) res1);
         }

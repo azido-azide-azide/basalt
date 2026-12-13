@@ -28,13 +28,14 @@ __device__ __forceinline__ void resident_plan_block(int tid, const int32_t* __re
     __shared__ int32_t s_cnt[kResidentPlanExperts];
     __shared__ int32_t s_first[kResidentPlanExperts];
     __shared__ int s_bad;
-    if (tid == 0) s_bad = 0;
+    __shared__ int s_badj;   // the first entry the table rejects (diagnostics: plan_err[1..5])
+    if (tid == 0) { s_bad = 0; s_badj = 0x7fffffff; }
     for (int x = tid; x < kResidentPlanExperts; x += kResidentPlanMax) s_cnt[x] = 0;
     __syncthreads();
     for (int j = tid; j < n; j += kResidentPlanMax) {
         const int32_t eid = ids[j];
         s_ids[j] = eid;
-        if (eid < 0 || eid >= n_expert || res[eid] < 0) atomicOr(&s_bad, 1);
+        if (eid < 0 || eid >= n_expert || res[eid] < 0) { atomicOr(&s_bad, 1); atomicMin(&s_badj, j); }
         else if (tally != nullptr) atomicAdd(&tally[eid], 1u);   // the expert map's routed counts
     }
     __syncthreads();
@@ -42,7 +43,17 @@ __device__ __forceinline__ void resident_plan_block(int tid, const int32_t* __re
         if (tid == 0 && skip != nullptr) *skip = 0;
         if (tid == 0 && skip == nullptr) {   // no host plan to fall back on: an empty plan, and the host is told
             pl[0] = 0; pl[1] = 0; pl[2] = 0;
-            if (plan_err != nullptr) { *plan_err = 1; __threadfence_system(); }
+            if (plan_err != nullptr) {
+                // the first rejected entry and why, so the host can tell a bad id from a cold table
+                const int j = s_badj;
+                const int32_t eid = (j >= 0 && j < n) ? s_ids[j] : -2;
+                plan_err[1] = (uint32_t) j;
+                plan_err[2] = (uint32_t) eid;
+                plan_err[3] = (eid >= 0 && eid < n_expert) ? (uint32_t) res[eid] : 0xffffffffu;
+                plan_err[4] = (uint32_t) n;
+                plan_err[5] = (uint32_t) n_expert;
+                *plan_err = 1; __threadfence_system();
+            }
         }
         return;
     }
