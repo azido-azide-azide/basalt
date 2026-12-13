@@ -1,7 +1,9 @@
 #include "basalt/core/gpu_mem_info.hpp"
 #include "basalt/core/device_copy.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
+#include "basalt/models/qwen4exp/plan/tp_rank.hpp"
 #include "context.hpp"
+#include "fn_tp_pair.hpp"
 #include "basalt/core/loader.hpp"
 #include "basalt/kernels/native_mmvq.hpp"
 #include <cuda_runtime.h>
@@ -48,7 +50,8 @@ int weights(Context& context) {
     std::set<std::string> index_names;
     for_each_index_name(pack_files.index, [&](const std::string& n) { index_names.insert(n); });
     const bool planned =
-        basalt::core::NativeDense::plan_bytes(o.native_shards, true, 0, -1, dense_bytes, err) &&
+        basalt::core::NativeDense::plan_bytes(o.native_shards, true, 0, -1, dense_bytes, err,
+                                              context.fn_tp_slices) &&
         basalt::core::NativeHead::plan_bytes(o.native_shards, *context.model_file, head_bytes, err) &&
         (o.mtp.empty() || o.spec < 2 ||
          basalt::core::MtpDrafter::plan_bytes(basalt::core::MtpFiles::from(srcs),
@@ -115,14 +118,16 @@ int weights(Context& context) {
         return s;
     };
     basalt::core::WeightTable wt;
-    if (!wt.load(pack_files, arena, pool_bytes, err, skip.empty() ? nullptr : &skip, true, context.reads)) {
+    if (!wt.load(pack_files, arena, pool_bytes, err, skip.empty() ? nullptr : &skip, true, context.reads,
+                 context.fn_tp_slices)) {
         return fatal_start_error(err);
     }
     // the 2048-wide shape's hyper-connection down and up matrices: the pack's FP8 copies, their only form
     if (basalt::core::hc_fp8_loaded() && !basalt::core::hc_fp8_place(wt, 0, i8_hi, nullptr, *context.reads, err))
         return fatal_start_error(err);
-    // every tensor's shape and engine form against what the kernels read (skipped rows keep their metadata)
-    if (!basalt::core::check_all(wt, g, err)) {
+    // every tensor's shape and engine form against what the kernels read (skipped rows keep their metadata);
+    // a tensor-parallel card's slices are checked against the CARD's geometry
+    if (!basalt::core::check_all(wt, g, err, context.fn_tp_card)) {
         return fatal_start_error(o.model + ": " + err);
     }
     basalt::log::info("basalt generate", "%llu MiB of weights from %s laid out in %.1f s (%zu tensors "
@@ -152,12 +157,78 @@ int weights(Context& context) {
 
     basalt::core::NativeDense native_dense;
     {
-        if (!native_dense.load(o.native_shards, wt, err, true, 0, -1, nullptr, 0, context.reads)) {
+        if (!native_dense.load(o.native_shards, wt, err, true, 0, -1, nullptr, 0, context.reads,
+                               context.fn_tp_slices)) {
             basalt::log::error("basalt generate", "native dense projections: %s", err.c_str());
             return 1;
         }
         basalt::log::info("basalt generate", "%zu native projection matrices, %.2f MiB of weights, in %.1f s",
                      native_dense.tensor_count(), (double) native_dense.weight_bytes() / (1024.0 * 1024.0), load_s());
+    }
+
+    // ---- the pair's second card (MOE-4 Design A): rank 1's half of every sliced tensor, on its own device, in
+    // its own arena and native slabs, queued through the same deferred pass (the plan's items carry their device).
+    // The two cards' row runs are disjoint and each whole - together they are the model.  The pair's runtime twin
+    // arrives with the driver; until then this path loads and refuses to run (dispatch's gate).
+    if (context.fn_tp_slices != nullptr) {
+        const int peer_dev = o.peer_devices.empty() ? 1 : o.peer_devices.front();
+        FnTpPair* fn_tp = new FnTpPair();   // process-lifetime, like the arenas it points at
+        fn_tp->dev = peer_dev;
+        fn_tp->plan = basalt::plan::fn_rank_plan(g, o.tp, 1, err);
+        if (!err.empty()) return fatal_start_error(err);
+        for (const auto& kv : basalt::plan::fn_row_slices(fn_tp->plan)) {
+            basalt::core::WeightTable::RowSlices::mapped_type runs;
+            for (const auto& r : kv.second) runs.push_back({r.start, r.len});
+            fn_tp->slices[kv.first] = std::move(runs);
+        }
+        fn_tp->g_full = &g;
+        uint64_t pool1 = 0;
+        if (!basalt::core::WeightTable::pool_bytes(pack_files, pool1, err, skip.empty() ? nullptr : &skip,
+                                                   &fn_tp->slices)) {
+            cudaFree(arena);
+            return fatal_start_error(err);
+        }
+        fn_tp->arena_bytes = pool1;
+        {
+            const basalt::core::OnDevice on(peer_dev);
+            if (const cudaError_t ce = cudaMalloc(&fn_tp->arena, pool1); ce != cudaSuccess) {
+                cudaGetLastError();
+                err = "the peer card cannot hold the tensor-parallel arena: " + std::string(cudaGetErrorString(ce));
+                cudaFree(arena);
+                delete fn_tp;   // its dtor frees the (unallocated) arena field
+                return fatal_start_error(err);
+            }
+            if (!fn_tp->wt.load(pack_files, fn_tp->arena, pool1, err, skip.empty() ? nullptr : &skip, true,
+                                context.reads, &fn_tp->slices)) {
+                cudaFree(arena);
+                delete fn_tp;   // its dtor frees the twin's arena
+                return fatal_start_error(err);
+            }
+            // every tensor's shape against the CARD's geometry: the sliced roles at the card's widths, the
+            // replicated ones whole (same law as rank 0, checked against rank 1's own table)
+            if (!basalt::core::check_all(fn_tp->wt, g, err, &fn_tp->plan.card)) {
+                cudaFree(arena);
+                delete fn_tp;
+                return fatal_start_error(err);
+            }
+            if (!fn_tp->native.load(o.native_shards, fn_tp->wt, err, true, 0, -1, nullptr, 0, context.reads,
+                                    &fn_tp->slices)) {
+                cudaFree(arena);
+                delete fn_tp;
+                basalt::log::error("basalt generate", "native dense projections on CUDA%d: %s", peer_dev, err.c_str());
+                return 1;
+            }
+        }
+        context.fn_tp = fn_tp;   // the driver's bring-up borrows the pair
+        uint64_t full_bytes = 0;
+        basalt::core::WeightTable::pool_bytes(pack_files, full_bytes, err, skip.empty() ? nullptr : &skip);
+        basalt::log::info("basalt generate", "tensor parallel load: CUDA0 arena %llu MiB (of %llu full), %zu native "
+                             "matrices %.0f MiB; CUDA%d arena %llu MiB, %zu native matrices %.0f MiB; %zu sliced "
+                             "tensors per card, layout checked against each card's geometry",
+                     (unsigned long long) (pool_bytes >> 20), (unsigned long long) (full_bytes >> 20),
+                     native_dense.tensor_count(), (double) native_dense.weight_bytes() / (1024.0 * 1024.0),
+                     peer_dev, (unsigned long long) (pool1 >> 20), fn_tp->native.tensor_count(),
+                     (double) fn_tp->native.weight_bytes() / (1024.0 * 1024.0), context.fn_tp_slices->size());
     }
 
     // the projections' int8 form (meta.dense_i8): per tensor int8 codes [out][in] and FP32 row scales [out], CUDA0's

@@ -1,8 +1,20 @@
 #include "basalt/core/gpu_mem_info.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
+#include "basalt/models/qwen4exp/plan/tp_rank.hpp"
 #include "context.hpp"
 
+#include <optional>
+
 namespace basalt::models::qwen4exp::generate {
+
+namespace {
+basalt::core::WeightTable::RowSlices::mapped_type to_pairs_impl(const std::vector<basalt::core::GdnRun>& runs) {
+    basalt::core::WeightTable::RowSlices::mapped_type out;
+    out.reserve(runs.size());
+    for (const auto& r : runs) out.push_back({r.start, r.len});
+    return out;
+}
+}  // namespace
 
 int layer_plan(Context& context) {
     auto& o = *context.o;
@@ -111,7 +123,41 @@ int layer_plan(Context& context) {
         for (const std::string& n : hc8_names) skip.insert(n);
     }
     uint64_t pool_bytes = 0;
-    if (!basalt::core::WeightTable::pool_bytes(pack_files, pool_bytes, err, skip.empty() ? nullptr : &skip)) {
+    // ---- tensor parallel (MOE-4 Design A): the pair holds every layer, each card half as wide by heads, and the
+    // routed experts split by the activity-ranked interleaved deal (Leon's correction 1).  The arena is priced and
+    // packed to exactly the card's slice bytes; the card's geometry is what the layout check must then expect.
+    // The pair's runtime twin arrives with the driver; until then this path loads and refuses to run, see weights().
+    std::map<std::string, std::vector<basalt::core::GdnRun>> fn_plan_slices;
+    basalt::core::WeightTable::RowSlices fn_slices;
+    std::optional<basalt::plan::FnRankPlan> fn_plan;
+    if (o.tp >= 2) {
+        if (multi_gpu || !split_at.empty()) {
+            err = "qwen4exp: --tp and a layer split do not mix (a layer split and a card split are different cuts)";
+            return fatal_start_error(err);
+        }
+        if (o.vision) {
+            err = "qwen4exp: --tp does not run --vision yet";
+            return fatal_start_error(err);
+        }
+        if (pipe_batch_want) {
+            err = "qwen4exp: --tp and pipelined batch do not mix (the pair's windows are one card's work at a time)";
+            return fatal_start_error(err);
+        }
+        if (const std::string tperr = basalt::plan::fn_tp_check(g, o.tp); !tperr.empty()) {
+            err = tperr;
+            return fatal_start_error(err);
+        }
+        fn_plan = basalt::plan::fn_rank_plan(g, o.tp, 0, err);
+        if (!err.empty()) return fatal_start_error(err);
+        fn_plan_slices = basalt::plan::fn_row_slices(*fn_plan);
+        // the plan speaks in GdnRuns; the loader's slice map speaks in (start, len) pairs - convert once
+        for (const auto& kv : fn_plan_slices) fn_slices[kv.first] = to_pairs_impl(kv.second);
+        basalt::log::info("basalt generate", "tensor parallel: this card (rank 0 of %d) takes the head rows of %zu "
+                             "mixer tensors; its arena shrinks to the bytes the slices leave",
+                     (int) o.tp, fn_slices.size());
+    }
+    if (!basalt::core::WeightTable::pool_bytes(pack_files, pool_bytes, err, skip.empty() ? nullptr : &skip,
+                                               fn_slices.empty() ? nullptr : &fn_slices)) {
         return fatal_start_error(err);
     }
 
@@ -122,6 +168,8 @@ int layer_plan(Context& context) {
     context.add_foreign = add_foreign;
     context.hc8_names = &hc8_names;
     context.pool_bytes = &pool_bytes;
+    context.fn_tp_slices = fn_slices.empty() ? nullptr : &fn_slices;
+    context.fn_tp_card = fn_slices.empty() ? nullptr : &fn_plan->card;
     return weights(context);
 }
 

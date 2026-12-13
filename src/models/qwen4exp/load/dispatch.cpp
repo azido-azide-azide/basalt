@@ -6,6 +6,16 @@ namespace basalt::models::qwen4exp::generate {
 
 int dispatch(Context& context) {
     auto& o = *context.o;
+    if (context.fn_tp != nullptr) {
+        // the pair's driver windows live in the serve runtime; a bare generate --tp 2 has none - refusal at
+        // the same late point serve's pair bring-up answers (after the whole load, before any window runs):
+        // the twin load and every phase up to here were the test.  LOAD_ONLY takes it as success (exit 0).
+        // Serve is refused outright until the runtime twin lands (this increment is load-only by design).
+        if (std::getenv("BASALT_FN_TP_LOAD_ONLY") != nullptr && !o.serve) return 0;
+        basalt::log::error("basalt generate", "the tensor pair's driver windows are not run-able yet - the MoE "
+                             "pair exchange lands in a later slice; this build only brings the pair up");
+        return 1;
+    }
     auto& ppl_base = *context.ppl_base;
     auto& ppl_out = *context.ppl_out;
     auto& model_file = *context.model_file;

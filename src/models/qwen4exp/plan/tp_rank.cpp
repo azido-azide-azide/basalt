@@ -41,6 +41,7 @@ FnRankPlan fn_rank_plan(const core::ModelGeometry& g, int tp, int rank, std::str
     p.card.ssm_v_heads = g.ssm_v_heads / tp;
     p.card.ssm_conv_channels = g.ssm_conv_channels / tp;   ///< (2·nk + nv)·s with the card's heads
     p.card.ssm_value_dim = g.ssm_value_dim / tp;
+    p.card.n_ff = g.n_ff / tp;   ///< the shared expert's tensor split (Leon's correction 2): the card's half
     p.gdn = core::GdnHeadSlice{static_cast<int>(g.ssm_k_heads), static_cast<int>(g.ssm_v_heads),
                                static_cast<int>(g.ssm_state_size), static_cast<int>(rank * g.ssm_k_heads / tp),
                                static_cast<int>(g.ssm_k_heads / tp)};
