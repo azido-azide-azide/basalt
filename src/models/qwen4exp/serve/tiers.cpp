@@ -602,9 +602,9 @@ bool Engine::xq_drain() {
 }
 
 int Engine::init_tiers() {
-    all_experts_resident = !host_res.empty() &&
-        std::all_of(host_res.begin(), host_res.end(), [](int32_t r) { return r >= 0; });
-    if (usage_counts_wanted(o.adapt_every, o.adapt_swaps, all_experts_resident, multi_gpu, kv_floor))
+    all_experts_resident = tp.active || (!host_res.empty() &&
+        std::all_of(host_res.begin(), host_res.end(), [](int32_t r) { return r >= 0; }));
+    if (usage_counts_wanted(o.adapt_every, o.adapt_swaps, all_experts_resident, multi_gpu, kv_floor, tp.active))
         drive.d.usage.assign((size_t) (g.n_layers * g.n_expert), 0.0f);
 
     if (!o.expert_profile_save.empty() && !all_experts_resident) {

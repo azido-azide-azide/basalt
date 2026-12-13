@@ -14,6 +14,7 @@ namespace basalt::models::qwen4exp::serve {
 
 int64_t Engine::gpu_slots() const {
     int64_t n = xcache.slots();
+    if (tp.active) n += tp.cache.slots();
     for (const auto& st : stages) n += st->cache.slots();
     if (peer.valid()) n += peer.cache().slots();
     for (const auto& xpe : xpeers)
@@ -28,6 +29,7 @@ std::vector<basalt::model::ModelSession::CardExperts> Engine::cards_experts() {
     std::vector<basalt::model::ModelSession::CardExperts> out{
         {dev, (int64_t) xcache.slots(), (uint64_t) xcache.mapped_bytes(),
          cuda0_fixed_bytes ? (int64_t) cuda0_fixed_bytes : -1}};
+    if (tp.active) out.push_back({tp.dev, (int64_t) tp.cache.slots(), (uint64_t) tp.cache.mapped_bytes(), -1});
     for (const auto& st : stages)
         out.push_back({st->dev, (int64_t) st->cache.slots(), (uint64_t) st->cache.mapped_bytes(), -1});
     if (peer.valid())
@@ -54,6 +56,7 @@ bool Engine::expert_map(int64_t& total, std::vector<uint8_t>& homes, std::vector
         for (int e = 0; e < (int) g.n_expert; ++e) {
             const int64_t p = (int64_t) l * g.n_expert + e;
             bool on_gpu = (size_t) p < host_res.size() && host_res[(size_t) p] >= 0;
+            if (tp.active) on_gpu = on_gpu || ((size_t) p < tp.host_res.size() && tp.host_res[(size_t) p] >= 0);
             for (const auto& st : stages) on_gpu = on_gpu || st->cache.slot_of(l, e) >= 0;
             bool on_peer = peer.valid() && peer.has(l, e);
             for (const auto& xpe : xpeers) on_peer = on_peer || (xpe->valid() && xpe->has(l, e));
@@ -186,6 +189,10 @@ Engine::~Engine() {
         const basalt::core::OnDevice on(st->dev);
         (void) cudaDeviceSynchronize();
     }
+    if (tp.active) {
+        const basalt::core::OnDevice on1(tp.dev);
+        (void) cudaDeviceSynchronize();
+    }
     if (rows_host_ != nullptr) cudaFreeHost(rows_host_);   // after the streams: the copy into it is synchronous, but no stream may still read it
     for (PfPart& p : pf_parts) {   // a read beside the decoding slots that ended with its own memory still held
         if (p.own == nullptr) continue;
@@ -234,6 +241,7 @@ std::string Engine::info_words() {
     const int64_t mib_primary = (int64_t) (xcache.bytes() >> 20);
     const int64_t slots_all = gpu_slots();
     int64_t mib_all = mib_primary;
+    if (tp.active) mib_all += (int64_t) (tp.cache.bytes() >> 20);
     for (const auto& st : stages) mib_all += (int64_t) (st->cache.bytes() >> 20);
     char line[1200];
     std::snprintf(line, sizeof line,
