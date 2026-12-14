@@ -307,9 +307,9 @@ bool dec_moe_peer_tile_ok() {
 
 size_t dec_moe_xh_bytes(int n_embd) { return (size_t) kVerifyDmMaxRows * n_embd * 2; }
 
-int dec_moe_peer_blocks(bool q2, bool tile) {
+int dec_moe_peer_blocks(bool q2, bool mix, bool tile) {
     int dev = 0, sms = 0, coop = 0, per = 0;
-    const void* fn = dm_peer_fn(q2, false, tile);
+    const void* fn = dm_peer_fn(q2, mix, tile);
     if (tile && !dm_peer_tile_prepare(fn)) {
         cudaGetLastError();
         return 0;
@@ -324,19 +324,62 @@ int dec_moe_peer_blocks(bool q2, bool tile) {
     return sms * per;
 }
 
+// B diagnostics (12-14): dump the full launch-time CUDA state when a serving launch is rejected.
+// Resolves whether the cooperative AND plain checks contradict the occupancy API (driver/platform quirk)
+// or the attribute state changed between setup and launch (state corruption -- e.g. the hoist reordering
+// or the graph-capture phase).  Observed paradox: auto-36 launches, explicit 8/16 refused by BOTH launch
+// types (TooLarge / InvalidValue) with smem=22784 on an idle card.
+static void dec_moe_launch_dump(const void* fn, int blocks, size_t smem, int dev) {
+    cudaFuncAttributes at;
+    const bool at_ok = cudaFuncGetAttributes(&at, fn) == cudaSuccess;
+    int sms = -1, smb = -1, smsm = -1, coop = -1, per = -1;
+    cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev);
+    cudaDeviceGetAttribute(&smb, cudaDevAttrMaxSharedMemoryPerBlock, dev);
+    cudaDeviceGetAttribute(&smsm, cudaDevAttrMaxSharedMemoryPerMultiprocessor, dev);
+    cudaDeviceGetAttribute(&coop, cudaDevAttrCooperativeLaunch, dev);
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per, fn, kDmThreads, smem);
+    basalt::log::error("basalt", "dec_moe_launch_dump: dev=%d blocks=%d smem=%zu | fn_ok=%d static_smem=%d regs=%d | sms=%d smem_per_blk=%d smem_per_sm=%d coop=%d occ_per=%d",
+                       dev, blocks, smem, (int) at_ok, at_ok ? (int) at.sharedSizeBytes : -1,
+                       at_ok ? (int) at.numRegs : -1,
+                       sms, smb, smsm, coop, per);
+}
+
 bool dec_moe_peer_launch(const DmPeerArgs& a, int blocks, void* stream, bool q2, bool tile) {
     DmPeerArgs args = a;
     args.gu2 = 1;
     void* params[] = {&args};
     const void* fn = dm_peer_fn(q2, a.mixl != nullptr, tile);
+    const size_t smem = tile ? (size_t) dm_peer_tile_smem() : 0;
+    int dev = -1;
+    cudaGetDevice(&dev);
     if (tile && !dm_peer_tile_prepare(fn)) {
-        basalt::log::error("basalt", "dec_moe_peer_launch: %s", cudaGetErrorString(cudaGetLastError()));
+        basalt::log::error("basalt", "dec_moe_peer_launch: prepare failed (dev=%d blocks=%d smem=%zu): %s",
+                           dev, blocks, smem, cudaGetErrorString(cudaGetLastError()));
         return false;
     }
     const cudaError_t e = cudaLaunchCooperativeKernel(fn, dim3((unsigned) blocks), dim3(kDmThreads), params,
-                                                      tile ? (size_t) dm_peer_tile_smem() : 0, (cudaStream_t) stream);
+                                                      smem, (cudaStream_t) stream);
+    if (e == cudaErrorCooperativeLaunchTooLarge) {
+        // B stopgap (12-14): the cooperative co-residency check rejects grids the auto-computed maximum
+        // accepted (explicit 8/16 refused while auto-36 launched on the same binary).  With the serving
+        // kernel hoisted ahead of the window graphs (run()'s TP2 prepass) the card is idle at launch, so a
+        // plain launch places every block at once and dm_grid_sync's arrivals complete; the 200 ms wait
+        // limit still aborts a stuck barrier as the safety net.
+        const cudaError_t e2 = cudaLaunchKernel(fn, dim3((unsigned) blocks), dim3(kDmThreads), params,
+                                                smem, (cudaStream_t) stream);
+        basalt::log::warn("basalt", "dec_moe_peer_launch: cooperative rejected (%s) at blocks=%d smem=%zu dev=%d"
+                        " -- relaunched plain: %s", cudaGetErrorString(e), blocks, smem, dev, cudaGetErrorString(e2));
+        if (e2 != cudaSuccess) {
+            basalt::log::error("basalt", "dec_moe_peer_launch: %s", cudaGetErrorString(e2));
+            dec_moe_launch_dump(fn, blocks, smem, dev);
+            return false;
+        }
+        return true;
+    }
     if (e != cudaSuccess) {
-        basalt::log::error("basalt", "dec_moe_peer_launch: %s", cudaGetErrorString(e));
+        basalt::log::error("basalt", "dec_moe_peer_launch: %s (blocks=%d smem=%zu dev=%d)",
+                           cudaGetErrorString(e), blocks, smem, dev);
+        dec_moe_launch_dump(fn, blocks, smem, dev);
         return false;
     }
     return true;

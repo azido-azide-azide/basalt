@@ -143,7 +143,10 @@ void Verifier::gs_init() {
     const int HK = (int) g.ssm_k_heads, HV = (int) g.ssm_v_heads, S = (int) g.ssm_state_size, HIST = (int) g.ssm_d_conv - 1;
     const int64_t N = g.n_embd, C = g.ssm_conv_channels, ZV = g.ssm_value_dim;
     constexpr int kBlockCols = 256;
-    const int nk0 = gs_plan(g, device_, dm_->pdev);
+    // EP peer serving: the split needs the mix-variant peer kernel, which cannot
+    // co-launch with the tile plan on this hardware — the mixer stays whole (the
+    // proven no-room fallback), so the peer card serves plain m0 windows.
+    const int nk0 = ep_dev_ >= 0 ? 0 : gs_plan(g, device_, dm_->pdev);
     if (nk0 == 0) return;
     const GdnHeadSlice sl{HK, HV, S, nk0, HK - nk0};
     auto blocked = [](int t) { return t == 11 || t == 12 || t == 13 || t == 14 || t == 23; };   // 256-value blocks

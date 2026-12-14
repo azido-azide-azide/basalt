@@ -107,7 +107,7 @@ bool Verifier::dm_sync(std::string& err) {
     }
     ch.clear();
     if (d->pdev >= 0) {
-        const int32_t* now = peer_->residency().data();
+        const int32_t* now = d->ep_res != nullptr ? d->ep_res : peer_->residency().data();
         if (std::memcmp(now, d->shadow1.data(), LE * 4) != 0)
             for (size_t i = 0; i < LE; ++i)
                 if (now[i] != d->shadow1[i]) ch.push_back((uint32_t) i);
@@ -126,6 +126,7 @@ bool Verifier::dm_sync(std::string& err) {
             return false;
         }
         auto addr = [&](size_t i) {
+            if (d->ep_res != nullptr) return (unsigned long long) d->ep_ptab[i];
             return d->shadow1[i] >= 0 ? (unsigned long long) peer_->slot_address(d->shadow1[i]) : 0ull;
         };
         const OnDevice on(d->pdev);

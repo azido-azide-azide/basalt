@@ -79,8 +79,23 @@ bool Verifier::dm_begin(std::string& err, DecodeGaps* gm) {
     return true;
 }
 
+// B stopgap (12-14): the TP2 peer card also runs the other rank's window graph, and the two cannot share a
+// full card: a cooperative serving grid launched after the graph's blocks took SMs fails the co-residency
+// check ("too many blocks in cooperative launch", intermittent), and one launched first at the auto size
+// starves the graph.  run()'s TP2 path hoists both ranks' serving launches ahead of both graph launches:
+// each cooperative grid then starts on an idle card (dm_grid_sync's co-residency guarantee holds), and
+// dm-peer-blocks < auto leaves SMs for the graphs.  No-op without an EP peer tier (pdev < 0) or with the
+// tail off; idempotent per window via dm_hoisted_ (reset by dm_end).
+bool Verifier::hoist_peer_serving(std::string& err) {
+    if (dm_hoisted_ || !tail_on() || dm_->pdev < 0) return true;
+    if (!dm_begin(err, nullptr)) return false;
+    dm_hoisted_ = true;
+    return true;
+}
+
 // The peer window ends with CUDA0's last ring.
 bool Verifier::dm_end(std::string& err) {
+    dm_hoisted_ = false;   // B stopgap: window closed — the next window's hoist prepass starts fresh
     if (dm_ == nullptr) return true;
     for (DecMoe::XPeer& x : dm_->xp) {
         if (!x.live) continue;

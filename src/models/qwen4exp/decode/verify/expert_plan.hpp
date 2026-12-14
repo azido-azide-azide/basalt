@@ -54,6 +54,8 @@ struct DecMoe {
     int pdev = -1;
     cudaStream_t ps = nullptr;
     unsigned long long* ptab = nullptr;      ///< [n_layers * n_expert] blob address or 0
+    const int32_t* ep_res = nullptr;         ///< EP/TP2: the peer rank's residency host table (no PeerExperts)
+    const uint64_t* ep_ptab = nullptr;       ///< EP/TP2: the peer rank's blob addresses, per entry
     basalt::kernels::NativeExpertLayout* lay = nullptr;
     void* pscr = nullptr;
     unsigned int* parr = nullptr;

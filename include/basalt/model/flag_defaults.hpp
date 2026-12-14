@@ -51,6 +51,7 @@ inline constexpr int draft_experts = 32;
 inline constexpr int mtp_max_t = 0;
 inline constexpr double expert_profile_save_every = 10.0;
 inline constexpr int expert_cache = 0;
+inline constexpr int dm_peer_blocks = 0;
 inline constexpr int vram_reserve_mib = 0;
 inline constexpr int peer_reserve_mib = 600;
 inline constexpr int adapt_every = 4;

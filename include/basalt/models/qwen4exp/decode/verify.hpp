@@ -162,6 +162,17 @@ public:
     /// The peer expert tier the window drives itself (persistent kernel, mapped rings) instead of the pool launching it
     /// per layer.  Before init.
     void set_peer(PeerExperts* peer) { peer_ = peer; }
+    /// EP/TP2 doorbell: the peer tier is the other rank's expert shard — residency and blob
+    /// addresses come from the TP structure (no PeerExperts tier; device 0 is not a legal tier).
+    void set_ep_peer(int dev, const std::vector<int32_t>& res, const std::vector<uint64_t>& ptab, int blocks) {
+        ep_dev_ = dev; ep_res_ = res; ep_ptab_ = ptab; ep_blocks_ = blocks;
+    }
+  private:
+    int ep_dev_ = -1;
+    std::vector<int32_t> ep_res_;
+    std::vector<uint64_t> ep_ptab_;
+    int ep_blocks_ = 0;
+  public:
     /// A further peer card's expert tier, served like the first by a persistent kernel of its own (its own ring,
     /// doorbell and done word); only with the device-planned MoE tail.  Before init, after set_peer.
     void add_peer(PeerExperts* peer) { xpeers_.push_back(peer); }
@@ -545,6 +556,7 @@ private:
     ExpertSource* warm_src_ = nullptr;
     DecMoe* dm_ = nullptr;   // the device-planned MoE tail (null: off)
     int dm_rows_ = 0;        // the rows of a window it holds
+    bool dm_hoisted_ = false;   ///< B stopgap: this window's peer serving kernel already launched by run()'s TP2 hoist prepass
     /// The rows a window holds when `init` is asked for `max_t`: at most as many as fit their entries in the device plan.
     static int plan_rows(const ModelGeometry& g, int64_t k, int max_t);
     // the window's sizes that the arena's layout reads: the vocabulary, the selection width, the index blocks, the plan
@@ -569,6 +581,9 @@ private:
     bool gs_move(bool to_peer, std::string& err);
     bool dm_sync(std::string& err);        ///< the residency tables to the devices, before a window
     bool dm_begin(std::string& err, DecodeGaps* gm);   ///< the tail's window start (tables, flags, the peer window)
+    /// B stopgap (12-14): TP2 hoist — launch this rank's peer serving kernel BEFORE either rank's window graph.
+    /// run()'s TP2 path calls it on both verifiers after capture; idempotent per window via dm_hoisted_.
+    bool hoist_peer_serving(std::string& err);
     bool dm_end(std::string& err);         ///< the peer window's end
     void dm_free();
     std::string peer_released();           ///< after a release: whether the peer window ended (see dm_note)
