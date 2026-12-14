@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <limits>
 #include <chrono>
+#include <thread>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -408,7 +409,16 @@ bool PeerExperts::idle(std::string& err) {
         On on(device_);
         // spin on the stream (a blocking sync would sleep the pool thread and wake it late)
         cudaError_t e;
+        // Bounded spin: a peer rank that stalls (TP=2 doorbell deadlock) must not pin this
+        // thread forever. Give up after 30 s so the engine reports + recovers instead of
+        // hanging until the 60 s stall detector kills it.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while ((e = cudaStreamQuery(stream_)) == cudaErrorNotReady) {
+            if (std::chrono::steady_clock::now() > deadline) {
+                err = "peer experts: the peer GPU stream did not finish within 30 s (peer rank stalled)";
+                return false;
+            }
+            std::this_thread::yield();
         }
         if (!ck(e, "finish", err)) return false;
     }
