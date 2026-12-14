@@ -355,6 +355,20 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
     return true;
 }
 
+// A2.5 — publish this layer's entry kinds where the pool reads them: this rank's sink, and under TP2 the
+// export target too (the shared dispatch reads rank-0's sink — under the tier the kinds must be the
+// CALLING rank's, or rank 1's pool would serve rank 0's cold set).  Null clears both; the tier flag rides
+// along (window-invariant).  The TP2 dual serve loop calls the ranks' serve_poll one after the other on a
+// single host thread, so the two publishes cannot interleave.
+void Verifier::set_ext_kind(const int32_t* kind) {
+    sink_.ext_kind = kind;
+    sink_.ext_ingraph_tier = ep_tier_ingraph_;
+    if (ext_kind_target_ != nullptr) {
+        ext_kind_target_->ext_kind = kind;
+        ext_kind_target_->ext_ingraph_tier = ep_tier_ingraph_;
+    }
+}
+
 // The host's side of the window: each layer's ring, served as the GPU reaches it.
 bool Verifier::run_serve(PoolMultiFn pool, void* user, std::string& err) {
     for (;;) {
@@ -419,10 +433,10 @@ int Verifier::serve_poll(PoolMultiFn pool, void* user, std::string& err) {
         progress_at("verify window: the CPU experts of layer", l);
         if (tail_on()) {   // the ring's own rows and tiers: the pool computes the CPU's entries only
             const basalt::kernels::DmRing& R = dm_->h_ring[k];
-            sink_.ext_kind = R.kind;
+            set_ext_kind(R.kind);   // A2.5: this rank's kinds where the pool reads them (TP2: rank-0's sink too)
             if (pool != nullptr)
                 pool(user, dm_->h_x + (size_t) k * dm_->x_stride, R.ids, n, ss.k, h_ymiss_, l);
-            sink_.ext_kind = nullptr;
+            set_ext_kind(nullptr);
         } else if (pool != nullptr)
             pool(user, h_x_, h_ids_, n, ss.k,
                  h_ymiss_, l);

@@ -171,12 +171,28 @@ public:
     /// peer rank's own window and summed by the window's all-reduce — no serving kernel launches and the
     /// dm tail's combine is the TP shape (native_moe_combine_multi + tp_allreduce_f32). Before init.
     void set_ep_ingraph(bool on) { ep_ingraph_ = on; }
+    /// A2.5 — EP ingraph + RAM expert tier (--mmap-experts --resident-cpu-experts): the cold experts live
+    /// in the RAM tier and the pool serves them on their deal owner's rank.  Before init, with set_ep_owner.
+    void set_ep_tier(bool on) { ep_tier_ = on; }
+    /// A2.5 — the deal's (l, e)-indexed ownership table (0 this rank, 1 the peer; both ranks get the same).
+    /// Before init, with set_ep_tier; dm_init checks it (ep_tier_owned) and uploads a device copy.
+    void set_ep_owner(const std::vector<int8_t>& owner) { ep_owner_ = owner; }
+    /// A2.5 — where this rank's pool reads the window's entry kinds from: under TP2 the shared dispatch
+    /// reads rank-0's sink, so rank 1 exports its ring's kinds there too (set_ext_kind). Before init.
+    void set_ext_kind_target(GpuPlanSink* s) { ext_kind_target_ = s; }
+    /// A2.5 — whether the window runs the EP ingraph tier (ingraph + tier flags + a valid ownership table);
+    /// dm_init derives it.  The pool filter and the combine tail gate on it.
+    bool ep_tier_ingraph() const { return ep_tier_ingraph_; }
   private:
     int ep_dev_ = -1;
     std::vector<int32_t> ep_res_;
     std::vector<uint64_t> ep_ptab_;
     int ep_blocks_ = 0;
     bool ep_ingraph_ = false;
+    bool ep_tier_ = false;
+    std::vector<int8_t> ep_owner_;
+    GpuPlanSink* ext_kind_target_ = nullptr;
+    bool ep_tier_ingraph_ = false;
   public:
     /// A further peer card's expert tier, served like the first by a persistent kernel of its own (its own ring,
     /// doorbell and done word); only with the device-planned MoE tail.  Before init, after set_peer.
@@ -545,6 +561,10 @@ public:
     /// The GPU plan the pool writes each layer (VRAM hits + the PCIe share of the misses); give it to the
     /// dispatch (`ExpertDispatch::plan`) before the first `run`.
     GpuPlanSink* plan_sink() { return &sink_; }
+    /// A2.5 — publish this layer's entry kinds where the pool reads them: this rank's sink, and under TP2
+    /// the export target too (the shared dispatch reads rank-0's sink — the kinds must be the CALLING
+    /// rank's).  Null clears both.  The tier flag rides along (it is window-invariant).
+    void set_ext_kind(const int32_t* kind);
 
     double ms_wait = 0, ms_pool = 0, ms_host = 0, ms_commit = 0;
     double ms_launch = 0;   ///< host time inside the window graph's launch

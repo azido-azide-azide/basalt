@@ -37,7 +37,16 @@ int resident_load(Context& context) {
     // streamed during a prompt and copied back after it, so those are kept in RAM too as far as RAM allows.  The
     // bytes are the file's bytes and the placement is the same, so the answers are the plain mmap mode's; the
     // share-of-pinned figure above (which sizes the prompt path) is left as the mmap mode's for the same reason.
-    const bool tp_all_vram = context.tp != nullptr && context.tp->active && cache_fill_bytes >= expert_total_bytes;
+    // A2.5: under TP2 the model's experts are BOTH ranks' deals — expert_total_bytes is rank 0's alone — so the
+    // full-residency test and the complement size read the model's whole expert bytes (cache_fill_bytes counts
+    // what the two caches hold, both ranks).
+    uint64_t expert_model_bytes = expert_total_bytes;
+    if (context.tp != nullptr && context.tp->active) {
+        const auto& lay = basalt::kernels::cpu::expert_layout();
+        for (const auto& pr : context.tp->profile)
+            expert_model_bytes += lay.blob_size(pr.first, pr.second);
+    }
+    const bool tp_all_vram = context.tp != nullptr && context.tp->active && cache_fill_bytes >= expert_model_bytes;
     if (o.resident_cpu_experts && !tp_all_vram) {
         // the RAM copy is sized from the available RAM: without a reading the experts would silently stay in the file
         if (basalt::platform::HostMemory hm; !basalt::platform::host_available_memory(hm))
@@ -66,8 +75,8 @@ int resident_load(Context& context) {
         // the driver's tracking of its own pages.
         src.set_file_cache(*context.file_cache);
         {
-            const uint64_t gpu_held = std::min(expert_total_bytes, cache_fill_bytes + peer_only_bytes);
-            const uint64_t complement = expert_total_bytes - gpu_held;
+            const uint64_t gpu_held = std::min(expert_model_bytes, cache_fill_bytes + peer_only_bytes);
+            const uint64_t complement = expert_model_bytes - gpu_held;
             basalt::platform::HostMemory hm;
             const bool have_hm = basalt::platform::host_available_memory(hm);
             const uint64_t avail = have_hm ? (o.resident_pin ? hm.pinnable : hm.available) : 0;
@@ -101,6 +110,15 @@ int resident_load(Context& context) {
         }
         std::vector<std::pair<int32_t, int32_t>> gpu_only = peer_only;
         gpu_only.insert(gpu_only.end(), stage_held.begin(), stage_held.end());
+        if (context.tp != nullptr && context.tp->active) {
+            // A2.5: rank 1's VRAM-held experts are on their card — the complement is the cold experts of BOTH
+            // ranks, not rank 1's whole deal (the plan's GPU-held set is rank 0's cache plus these)
+            auto& tp = *context.tp;
+            for (int64_t l = 0; l < g.n_layers; ++l)
+                for (int64_t e = 0; e < g.n_expert; ++e)
+                    if (tp.cache.slot_of(l, e) != basalt::core::kNotResident)
+                        gpu_only.emplace_back((int32_t) l, (int32_t) e);
+        }
         const auto& rank = stages.empty() ? profile : profile_all;
         if (o.serve) basalt::platform::stop_memory_watchdog();
         // Peer-exclusive victim quota (see #2339): per layer, reserve eligible eviction victims the prompt

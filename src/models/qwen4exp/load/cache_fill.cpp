@@ -424,12 +424,19 @@ int cache_fill(Context& context) {
     if (context.tp != nullptr && context.tp->active) {
         auto& tp = *context.tp;
         const auto& lay = basalt::kernels::cpu::expert_layout();
-        // tensor mode holds every expert on its card: rank 0's cache must cover its whole deal
-        if (xcache.slots() < (int64_t) profile.size()) {
+        // A2.5: with the RAM tier on (mmap + resident-cpu experts), tensor mode does NOT have to hold every
+        // expert on its card — the cold experts live in the tier and the pool serves them on their deal
+        // owner's rank.  Without the tier, the deal's whole-expert residency is still the invariant.
+        const bool tier = o.mmap_experts && o.resident_cpu_experts;
+        if (!tier && xcache.slots() < (int64_t) profile.size()) {
             basalt::log::error("basalt generate", "gpu-mode tensor: CUDA0 fits %lld of the %zu experts it must hold; lower "
                                "vram-reserve-mib, max-context or max-running", (long long) xcache.slots(), profile.size());
             return 1;
         }
+        if (tier)
+            basalt::log::info("basalt generate", "TP=2 tier: CUDA0 holds %lld of %zu experts, the cold experts are the "
+                               "RAM tier's (pool-served on their deal owner's rank)",
+                              (long long) xcache.slots(), profile.size());
         if (tp.profile.empty() || srcp == nullptr) {
             basalt::log::error("basalt generate", "TP=2 rank 1: no experts were dealt to it (or no expert source)");
             return 1;
@@ -438,9 +445,37 @@ int cache_fill(Context& context) {
         std::vector<int64_t> sized;
         sized.reserve(tp.profile.size());
         uint64_t rank1_bytes = 0;
-        for (const auto& pr : tp.profile) {
-            sized.push_back((int64_t) lay.blob_size(pr.first, pr.second));
-            rank1_bytes += lay.blob_size(pr.first, pr.second);
+        if (tier) {
+            // the hot prefix that fits: rank 1's free VRAM less what it keeps free (its reserve, the split rows and
+            // the prompt buffers card_room charges) and what loads after the cache — its verify window's arena
+            // (init_verify lays it out on this card) — which card_room does not know about (a peer-mode card has
+            // no verifier; rank 1 of a TP pair runs its own window).  The cold experts are the tier's.
+            int64_t room1 = (int64_t) card_room(tp.dev, 0);
+            if (o.serve)
+                room1 -= (int64_t) basalt::core::Verifier::arena_bytes(
+                    tp.wt, g, tp.ss, nullptr, basalt::models::qwen4exp::window_rows(o));
+            int64_t used = 0;
+            for (const auto& pr : tp.profile) {
+                const int64_t b = (int64_t) lay.blob_size(pr.first, pr.second);
+                if (used + (b + 255) / 256 * 256 > room1) break;
+                used += (b + 255) / 256 * 256;
+                sized.push_back(b);
+                rank1_bytes += (uint64_t) b;
+            }
+            if (sized.empty()) {
+                basalt::log::error("basalt generate", "TP=2 rank 1 expert cache: no room for a single expert "
+                                   "(%.2f GiB free less the reserve and the verify arena); lower vram-reserve-mib, "
+                                   "max-context or max-running", (double) card_room(tp.dev, 0) / 1073741824.0);
+                return 1;
+            }
+            basalt::log::info("basalt generate", "TP=2 tier: rank 1 holds %zu of %zu experts (%.2f GiB); the cold "
+                               "experts are the RAM tier's", sized.size(), tp.profile.size(),
+                              (double) rank1_bytes / 1073741824.0);
+        } else {
+            for (const auto& pr : tp.profile) {
+                sized.push_back((int64_t) lay.blob_size(pr.first, pr.second));
+                rank1_bytes += lay.blob_size(pr.first, pr.second);
+            }
         }
         if (!tp.cache.open_sized(sized, g.n_layers, g.n_expert, err)) {
             basalt::log::error("basalt generate", "TP=2 rank 1 expert cache: %s", err.c_str());
@@ -449,7 +484,7 @@ int cache_fill(Context& context) {
         {
             // admit in profile order: slots are handed out in arrival order and `sized` sized them in the same
             // order, so profile[i] lands in the slot sized for it
-            const int64_t n_exp = (int64_t) tp.profile.size();
+            const int64_t n_exp = (int64_t) sized.size();
             std::vector<int32_t> slots1((size_t) n_exp);
             for (int64_t i = 0; i < n_exp; ++i) {
                 slots1[(size_t) i] = tp.cache.admit(tp.profile[(size_t) i].first, tp.profile[(size_t) i].second);

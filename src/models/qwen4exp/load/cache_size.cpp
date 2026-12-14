@@ -9,6 +9,7 @@
 #include "basalt/models/vram_reserve.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "basalt/models/qwen4exp/kernels/verify_kernels.hpp"
+#include "basalt/models/qwen4exp/decode/ep_tier.hpp"
 #include "window_rows.hpp"
 #include "late_bytes.hpp"
 #include "context.hpp"
@@ -103,6 +104,11 @@ int cache_size(Context& context) {
         // next card that fits; nothing here is full, so the seats hold and both cards take an equal count).
         const std::vector<uint64_t> room = {uint64_t{1} << 62, uint64_t{1} << 62};
         const std::vector<int> owner = basalt::model::deal_experts_interleaved(bytes, heat, room, 2);
+        // A2.5: the deal's answer as the (l, e)-indexed ownership table the EP ingraph tier's route kernel
+        // splits the cold experts with (4 = own RAM-cold, 5 = the peer's).  Static per start; both ranks
+        // read the same table (init_verify hands it to both verifiers).
+        tp.ep_owner.assign((size_t) n_pairs, (int8_t) -1);
+        basalt::core::ep_owner_table(tp.ep_owner, owner, order);
         profile.clear();
         tp.profile.clear();
         uint64_t card0_bytes = 0;
@@ -260,7 +266,9 @@ int cache_size(Context& context) {
         // this (pin_plan.hpp): the RAM copy of the experts and the checkpoint pool
         if (o.serve) {
             PinFacts pf;
-            pf.experts_in_ram = !tp_on && o.resident_cpu_experts;   // TP=2: no RAM tier - every expert is VRAM-resident on its card
+            // A2.5: under TP2 the RAM tier exists with the tier flags on (the cold experts live there);
+            // without them every expert is VRAM-resident on its card
+            pf.experts_in_ram = o.resident_cpu_experts && (!tp_on || o.mmap_experts);
             pf.pin = o.resident_pin;
             pf.expert_bytes = expert_total_bytes;
             pf.cache_room = (uint64_t) std::max<int64_t>((int64_t) free_b - base_b, 0);

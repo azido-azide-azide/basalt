@@ -221,6 +221,15 @@ int Engine::init_verify() {
         // window's all-reduce sums the halves; no serving kernel launches on either rank.
         ver.set_ep_ingraph(ep_ingraph);
         tp.ver.set_ep_ingraph(ep_ingraph);
+        // A2.5: the RAM expert tier + the deal's ownership table (both ranks read the same static table;
+        // dm_init checks it — ep_tier_owned — and uploads a device copy).  The pool reads the window's
+        // entry kinds through the shared rank-0 sink, so rank 1 exports its kinds there too.
+        const bool ep_tier = o.mmap_experts && o.resident_cpu_experts;
+        ver.set_ep_tier(ep_tier);
+        tp.ver.set_ep_tier(ep_tier);
+        ver.set_ep_owner(tp.ep_owner);
+        tp.ver.set_ep_owner(tp.ep_owner);
+        tp.ver.set_ext_kind_target(ver.plan_sink());
         basalt::log::info("basalt serve", "EP decode windows: %s",
                           ep_ingraph ? "in-graph combine (--ep-mode ingraph)" : "peer serving kernel (--ep-mode doorbell)");
         if (!tp.ver.init(tp.wt, g, tp.ss, vh1, nullptr, basalt::models::qwen4exp::window_rows(o), err)) {

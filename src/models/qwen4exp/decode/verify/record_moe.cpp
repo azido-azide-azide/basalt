@@ -241,7 +241,16 @@ bool Verifier::WindowRecorder::post(int64_t l) {
             try {
                 {
                     PdlScope pc(pdl);
-                    native_moe_combine_multi(v_.parts_, v_.w_, v_.shared_, v_.bo_, N, K, n, cs);
+                    if (v_.ep_tier_ingraph()) {
+                        // A2.5: the RAM tier's cold experts are the pool's — this rank's kind-4 entries; the
+                        // combine sums the kind-0 parts rows and the kind-4 mapped rows (after the pool's word,
+                        // its own internal wait) in router order, then the all-reduce sums the two halves
+                        basalt::kernels::dec_moe_combine_tier(v_.parts_, v_.m_ymiss_, v_.dm_->plan, v_.w_, v_.shared_,
+                                                              v_.bo_, N, K, n, v_.m_flag_, v_.dm_->cseen, ring, cs,
+                                                              sh_read ? v_.sh_g_ : nullptr);
+                    } else {
+                        native_moe_combine_multi(v_.parts_, v_.w_, v_.shared_, v_.bo_, N, K, n, cs);
+                    }
                 }
                 PdlScope ptp(pdl);
                 basalt::model::tp_allreduce_f32(v_.bo_, v_.bo_, n * (int) N, *v_.tp_sync_, cs);

@@ -56,6 +56,7 @@ struct DecMoe {
     unsigned long long* ptab = nullptr;      ///< [n_layers * n_expert] blob address or 0
     const int32_t* ep_res = nullptr;         ///< EP/TP2: the peer rank's residency host table (no PeerExperts)
     const uint64_t* ep_ptab = nullptr;       ///< EP/TP2: the peer rank's blob addresses, per entry
+    int8_t* ep_owner_d = nullptr;            ///< A2.5: the deal's (l, e)-indexed ownership table, device (EP ingraph tier)
     basalt::kernels::NativeExpertLayout* lay = nullptr;
     void* pscr = nullptr;
     unsigned int* parr = nullptr;

@@ -14,6 +14,7 @@
 #include "basalt/kernels/elementwise.hpp"
 #include "basalt/kernels/quantize_act.hpp"
 #include "basalt/models/qwen4exp/kernels/s2_expert_grouped.hpp"
+#include "basalt/models/qwen4exp/decode/ep_tier.hpp"
 #include "basalt/models/qwen4exp/kernels/verify_kernels.hpp"
 #include <cuda_runtime.h>
 #include <algorithm>
@@ -103,6 +104,10 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
         return;
     }
     const int64_t n = n_tok * k;
+    // A2.5: under the EP ingraph tier the device plan's kinds carry the ownership split (4 = this rank's
+    // RAM-cold, 5 = the peer's); the pool serves exactly the kind-4 entries (ep_pool_serves) and the
+    // combine reads only those rows.  Off-tier, the pool serves the CPU entries (kind < 0) as always.
+    const bool tier = d.plan != nullptr && d.plan->ext_ingraph_tier;
     // The expert -> job map is reset on every exit, not only the normal one: an early return after jobs were
     // assigned would otherwise leave stale indices for the next window's entries to reuse.
     struct JobOfReset {
@@ -278,13 +283,13 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
     const bool gpu_zeroes_hits = (d.plan != nullptr && n <= kMaxWindowEntries && n <= d.plan->cap);
     bool any_cpu = false;
     for (int64_t i = 0; i < n; ++i)
-        if (kind[i] < 0) { any_cpu = true; break; }
+        if (ep_pool_serves(kind[i], tier)) { any_cpu = true; break; }
     const auto c1 = std::chrono::steady_clock::now();
     if (any_cpu) {
         // a token whose experts all run on a GPU (CUDA0 or the peer) needs no CPU activation
         for (int64_t t = 0; t < n_tok; ++t) {
             bool cpu = false;   // an id of -1 (dropped by the route tail skip) needs no activation
-            for (int64_t j = t * k; j < (t + 1) * k; ++j) cpu |= kind[j] < 0 && ids[j] >= 0;
+            for (int64_t j = t * k; j < (t + 1) * k; ++j) cpu |= ep_pool_serves(kind[j], tier) && ids[j] >= 0;
             if (!cpu) continue;
             if (native && basalt::kernels::cpu::q2_native_kernels(lay.fmt[(size_t) d.layers].gu_type))   // a native Q2_0 pack: the Q2_0 kernels' activations
                 act_quant_any(x_f + (size_t) t * H, H, d.act_multi[(size_t) t]);
@@ -316,19 +321,25 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
                 return;
             }
             d.map.note((int) d.layers, (int) e);
-            if (kind[i] >= 0) {             // CUDA0, PCIe, or a peer result staged into this row below
-                if (kind[i] == 0) ++d.cache_hits;
-                else ++d.offload_entries;   // PCIe or another GPU
-                if (kind[i] == 2 && d.peer != nullptr) ++d.peer_entries;
-                // multi-GPU: a direct peer launch is writing this row right now - zeroing it would race it;
-                // dec_batch: copy_rows_from_mapped_kernel already zeroes kind 0/1 rows on the GPU;
-                // ext: the GPU reads only the CPU rows
-                if (!(ext || (kind[i] == 2 && d.peer != nullptr && d.peer->launched_direct()) ||
-                      (gpu_zeroes_hits && (kind[i] == 0 || kind[i] == 1))))
-                    std::memset(row, 0, (size_t) H * sizeof(float));
+            // A2.5: under the tier the pool's job is exactly the kind-4 (own-RAM-cold) entries; the other
+            // kinds' rows are nobody's pool work here — kind 0/2 the GPUs compute, kind 5 the peer's pool,
+            // and the route's kind -1 edge (a duplicated id) the combine counts as an exact 0.0.
+            if (!ep_pool_serves(kind[i], tier)) {
+                if (kind[i] >= 0) {         // CUDA0, PCIe, a peer, or the peer's RAM-cold
+                    if (kind[i] == 0) ++d.cache_hits;
+                    else ++d.offload_entries;   // PCIe, another GPU, or the peer's RAM-cold
+                    if (kind[i] == 2 && d.peer != nullptr) ++d.peer_entries;
+                    // multi-GPU: a direct peer launch is writing this row right now - zeroing it would race it;
+                    // dec_batch: copy_rows_from_mapped_kernel already zeroes kind 0/1 rows on the GPU;
+                    // ext: the GPU reads only the CPU rows
+                    if (!(ext || (kind[i] == 2 && d.peer != nullptr && d.peer->launched_direct()) ||
+                          (gpu_zeroes_hits && (kind[i] == 0 || kind[i] == 1))))
+                        std::memset(row, 0, (size_t) H * sizeof(float));
+                    continue;
+                }
+                ++d.cache_refused;
                 continue;
             }
-            ++d.cache_refused;
             int16_t& jo = d.job_of[(size_t) e];
             if (jo >= 0 && d.jobs_multi[(size_t) jo].nt == MAXT) jo = -1;   // a full job: the next entries of the expert start another
             if (jo < 0) {
