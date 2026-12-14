@@ -143,11 +143,16 @@ int weights(Context& context) {
         // the matrices held only as 8-bit copies are registered from the model file's table
         for (const std::string& n : hc8_names) {
             const basalt::core::WeightRef* r0 = wt.find(n);
-            if (r0 == nullptr || r0->data == nullptr) {
-                basalt::log::error("basalt generate", "hc8: row %s has no data before the 8-bit adopt", n.c_str());
+            if (r0 == nullptr) {
+                basalt::log::error("basalt generate", "hc8: row %s is not in the weight table before the 8-bit adopt", n.c_str());
                 return 1;
             }
             if (tp_on) {
+                // the bf16 anchor must be real data in the arena; TP2 never skips these rows
+                if (r0->data == nullptr) {
+                    basalt::log::error("basalt generate", "hc8: row %s has no data before the 8-bit adopt", n.c_str());
+                    return 1;
+                }
                 // TP2: keep the bf16 row as the fused read anchor (the caller passes w_down/w_up as
                 // bf16); adopt the int8 copy beside it, exactly like the _inject weights below.
                 if (basalt::core::hc8_table_adopt(n, (const uint16_t*) r0->data, (int) r0->ne1, (int) r0->ne0,
