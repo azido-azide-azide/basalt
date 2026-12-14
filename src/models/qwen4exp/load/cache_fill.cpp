@@ -454,6 +454,16 @@ int cache_fill(Context& context) {
             // window arena + the graphs + the first requests' buffers — the two cards are the same hardware), plus
             // the peer-card pieces rank 1 loads that rank 0's figure does not price: the GDN/head split rows and the
             // peer-serving overhead.  The cold experts are the tier's.
+            //
+            // PLUS a slack margin: under the tier the expert cache is small enough that the prompt path cannot borrow
+            // cache slots ("too few cache slots to borrow") and allocates its OWN chunk buffers on top — and the
+            // mirror of rank 0's reserve does not price those (rank 0's reserve assumes the prompt path lends, and
+            // ranks its own arena/prompt slightly differently).  The 22:51/23:14/23:30 BOOTFAILs all died here: rank
+            // 1's arena (152-170 MiB) did not fit in the mirror headroom after the prompt path's own buffers.  The
+            // prompt path shrinks its chunk to the headroom left, so the requirement is headroom > arena + the
+            // smallest chunk's buffers + slack; this margin leaves that slack on both the tight and the prod-derived
+            // configs.  It costs rank 1 a few dozen experts (the tier serves them cold).
+            constexpr int64_t kRank1Slack = 640ll << 20;
             size_t pfree = 0, ptotal = 0;
             basalt::core::gpu_mem_info(&pfree, &ptotal);   // the current card is tp.dev (the OnDevice guard above)
             int64_t head1 = context.tp1_headroom;
@@ -462,11 +472,12 @@ int cache_fill(Context& context) {
                         (o.serve ? (int64_t) basalt::core::Verifier::arena_bytes(
                                         tp.wt, g, tp.ss, nullptr, basalt::models::qwen4exp::window_rows(o))
                                  : 0);
-            int64_t room1 = (int64_t) pfree - head1 - peer_split_bytes(0) -
+            int64_t room1 = (int64_t) pfree - head1 - kRank1Slack - peer_split_bytes(0) -
                             (int64_t) basalt::core::PeerExperts::device_overhead_bytes(g.n_embd, g.n_ff);
             basalt::log::info("basalt generate", "TP=2 tier: rank 1 sizing: %.2f GiB free, headroom %lld MiB "
-                               "(rank 0's reserve) + split + overhead -> cache %lld MiB",
-                              (double) pfree / 1073741824.0, (long long) (head1 >> 20), (long long) (room1 >> 20));
+                               "(rank 0's reserve) + %lld MiB slack + split + overhead -> cache %lld MiB",
+                              (double) pfree / 1073741824.0, (long long) (head1 >> 20),
+                              (long long) (kRank1Slack >> 20), (long long) (room1 >> 20));
             int64_t used = 0;
             for (const auto& pr : tp.profile) {
                 const int64_t b = (int64_t) lay.blob_size(pr.first, pr.second);
