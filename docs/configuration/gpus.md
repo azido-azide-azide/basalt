@@ -189,6 +189,9 @@ the bytes on each card.
 - **Link:** with CUDA peer access both ways (`nvidia-smi topo -p2p r` shows `OK`) each card writes its sums straight into
   the other's memory; without it (most consumer boards) they go through pinned host memory. The start line says which
   (`link over P2P` or `link over host memory`). `--diag-tensor-link host|p2p` picks one.
+- **Decode experts:** each card runs the experts it holds whole on every decode window's tokens and combines them in the
+  window, and the window's all-reduce sums the two halves (`--ep-mode ingraph`, the default with `gpu-mode tensor`);
+  `--ep-mode doorbell` is the older path where the peer card serves the other rank's picks with its persistent kernel.
 - **Room:** each card holds its dealt half of every expert's dense weights and an equal count of the whole experts. When
   the experts do not fit, the start is refused with the settings to lower (`vram-reserve-mib`, `max-context`,
   `max-running`).
