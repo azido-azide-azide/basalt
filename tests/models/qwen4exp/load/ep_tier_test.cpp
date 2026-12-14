@@ -1,7 +1,8 @@
 // tests/models/qwen4exp/load/ep_tier_test.cpp - A2.5's pure laws, the ones the engine, the device kernels and
-// this test all read from one place: the RAM tier's ownership split (kinds 4 / 5 — dm_ram_tier), the tier
-// combine's row-source law (dm_combine_tier_source), the init guards (ep_tier_owned / ep_ingraph_covered),
-// the pool's serve filter (ep_pool_serves) and the deal-ownership table's build (ep_owner_table).  Host only.
+// this test all read from one place: the RAM tier's ownership split (kinds 4 / 5 — dm_ram_tier), the rank-relative
+// ownership table (ep_owner_relative — the per-rank classification), the tier combine's row-source law
+// (dm_combine_tier_source), the init guards (ep_tier_owned / ep_ingraph_covered), the pool's serve filter
+// (ep_pool_serves) and the deal-ownership table's build (ep_owner_table).  Host only.
 #include "basalt/models/qwen4exp/kernels/dec_moe.hpp"
 #include "basalt/models/qwen4exp/decode/ep_tier.hpp"
 
@@ -13,6 +14,7 @@ namespace {
 using basalt::kernels::dm_combine_tier_source;
 using basalt::kernels::dm_ram_tier;
 using basalt::core::ep_ingraph_covered;
+using basalt::core::ep_owner_relative;
 using basalt::core::ep_owner_table;
 using basalt::core::ep_pool_serves;
 using basalt::core::ep_tier_owned;
@@ -27,13 +29,35 @@ int failures = 0;
         }                                                                             \
     } while (0)
 
-// the ownership split: under the tier, an entry no residency holds is this rank's RAM-cold (4) or the
-// peer's (5) by the static deal; off-tier it stays the CPU pool's -1
+// the ownership split: under the tier, an entry no residency holds is THIS rank's RAM-cold (4) or the
+// peer's (5) by the RANK-RELATIVE ownership (0: this rank owns it, 1: the peer); off-tier it stays the
+// CPU pool's -1.  The one law serves both ranks because dm_init uploads the rank-relative table.
 void test_dm_ram_tier() {
-    CHECK(dm_ram_tier(0, true) == 4);
-    CHECK(dm_ram_tier(1, true) == 5);
+    CHECK(dm_ram_tier(0, true) == 4);    // this rank's cold -> its pool serves it
+    CHECK(dm_ram_tier(1, true) == 5);    // the peer's cold -> the peer's pool serves it
     CHECK(dm_ram_tier(0, false) == -1);
     CHECK(dm_ram_tier(1, false) == -1);
+}
+
+// the rank-relative ownership table: the per-rank classification.  An ABSOLUTE table (0 rank 0, 1 rank 1)
+// read by dm_ram_tier would be correct on rank 0 only and INVERTED on rank 1 — this is the inversion the
+// relative table removes.  Unplaced (-1) stays -1 on either rank.
+void test_ep_owner_relative() {
+    const std::vector<int8_t> abs = {0, 1, 0, 1, -1, 0};   // 0 rank 0, 1 rank 1, -1 unplaced
+    // rank 0: its own (abs 0) reads 0, the peer's (abs 1) reads 1
+    const std::vector<int8_t> r0 = ep_owner_relative(abs, 0);
+    CHECK(r0[0] == 0 && r0[1] == 1 && r0[2] == 0 && r0[3] == 1 && r0[4] == -1 && r0[5] == 0);
+    // rank 1: its own (abs 1) reads 0, the peer's (abs 0) reads 1 — INVERTED vs rank 0
+    const std::vector<int8_t> r1 = ep_owner_relative(abs, 1);
+    CHECK(r1[0] == 1 && r1[1] == 0 && r1[2] == 1 && r1[3] == 0 && r1[4] == -1 && r1[5] == 1);
+    // the relative table feeds dm_ram_tier: self -> 4, peer -> 5, on EITHER rank
+    CHECK(dm_ram_tier(r0[0], true) == 4 && dm_ram_tier(r0[1], true) == 5);   // rank 0: own -> 4, peer -> 5
+    CHECK(dm_ram_tier(r1[1], true) == 4 && dm_ram_tier(r1[0], true) == 5);   // rank 1: own -> 4, peer -> 5
+    // the relative table still satisfies the guard's value check (0 / 1 / -1)
+    int64_t bad = 0;
+    std::vector<int8_t> owned(r1.begin(), r1.end());
+    owned[4] = 0;   // place the unplaced one so the guard passes
+    CHECK(ep_tier_owned(owned.data(), owned.size(), bad));
 }
 
 // the tier combine's row-source law: kind 0 reads the parts (this rank's VRAM-hot), kind 4 reads the
@@ -119,6 +143,7 @@ void test_ep_owner_table() {
 
 int main() {
     test_dm_ram_tier();
+    test_ep_owner_relative();
     test_dm_combine_tier_source();
     test_ep_tier_owned();
     test_ep_ingraph_covered();

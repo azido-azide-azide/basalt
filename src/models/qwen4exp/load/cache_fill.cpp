@@ -444,14 +444,27 @@ int cache_fill(Context& context) {
         sized.reserve(tp.profile.size());
         uint64_t rank1_bytes = 0;
         if (tier) {
-            // the hot prefix that fits: rank 1's free VRAM less what it keeps free (its reserve, the split rows and
-            // the prompt buffers card_room charges) and what loads after the cache — its verify window's arena
-            // (init_verify lays it out on this card) — which card_room does not know about (a peer-mode card has
-            // no verifier; rank 1 of a TP pair runs its own window).  The cold experts are the tier's.
-            int64_t room1 = (int64_t) card_room(tp.dev, 0);
-            if (o.serve)
-                room1 -= (int64_t) basalt::core::Verifier::arena_bytes(
-                    tp.wt, g, tp.ss, nullptr, basalt::models::qwen4exp::window_rows(o));
+            // A2.5: rank 1 runs its OWN verify window + arena + prompt path — the peer-mode reserve model is the
+            // wrong one for it: card_room's peer_prompt_bytes() is 0 under MXFP8 (the MXFP8 prefill runs on CUDA0
+            // via staging, no MMQ path), so card_room reserves nothing for rank 1's prompt buffers, and its
+            // 128-200 MiB peer reserve leaves no room for the window.  Mirror the proven sizing instead: rank 1's
+            // cache leaves the same headroom rank 0's auto cache left free (the engine reserve + the runtime + the
+            // window arena + the graphs + the first requests' buffers — the two cards are the same hardware), plus
+            // the peer-card pieces rank 1 loads that rank 0's figure does not price: the GDN/head split rows and the
+            // peer-serving overhead.  The cold experts are the tier's.
+            size_t pfree = 0, ptotal = 0;
+            basalt::core::gpu_mem_info(&pfree, &ptotal);   // the current card is tp.dev (the OnDevice guard above)
+            int64_t head1 = context.tp1_headroom;
+            if (head1 <= 0)   // no auto sizing ran (an explicit --expert-cache): a conservative floor
+                head1 = ((int64_t) o.vram_reserve_mib << 20) + 48ll * (1 << 20) +
+                        (o.serve ? (int64_t) basalt::core::Verifier::arena_bytes(
+                                        tp.wt, g, tp.ss, nullptr, basalt::models::qwen4exp::window_rows(o))
+                                 : 0);
+            int64_t room1 = (int64_t) pfree - head1 - peer_split_bytes(0) -
+                            (int64_t) basalt::core::PeerExperts::device_overhead_bytes(g.n_embd, g.n_ff);
+            basalt::log::info("basalt generate", "TP=2 tier: rank 1 sizing: %.2f GiB free, headroom %lld MiB "
+                               "(rank 0's reserve) + split + overhead -> cache %lld MiB",
+                              (double) pfree / 1073741824.0, (long long) (head1 >> 20), (long long) (room1 >> 20));
             int64_t used = 0;
             for (const auto& pr : tp.profile) {
                 const int64_t b = (int64_t) lay.blob_size(pr.first, pr.second);
@@ -462,8 +475,8 @@ int cache_fill(Context& context) {
             }
             if (sized.empty()) {
                 basalt::log::error("basalt generate", "TP=2 rank 1 expert cache: no room for a single expert "
-                                   "(%.2f GiB free less the reserve and the verify arena); lower vram-reserve-mib, "
-                                   "max-context or max-running", (double) card_room(tp.dev, 0) / 1073741824.0);
+                                   "(%.2f GiB free less the %lld MiB headroom); lower vram-reserve-mib, max-context "
+                                   "or max-running", (double) pfree / 1073741824.0, (long long) (head1 >> 20));
                 return 1;
             }
             basalt::log::info("basalt generate", "TP=2 tier: rank 1 holds %zu of %zu experts (%.2f GiB); the cold "
