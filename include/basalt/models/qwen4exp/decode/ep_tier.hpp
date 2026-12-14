@@ -61,4 +61,18 @@ inline void ep_owner_table(std::vector<int8_t>& out, const std::vector<int>& own
     }
 }
 
+/// A2.5 (per-rank classification): the ownership table as THIS rank sees it — 0 where this rank owns the
+/// entry (its own pool serves it, kind 4), 1 where the peer owns it (the peer's pool serves it, kind 5),
+/// -1 unplaced.  The route kernel reads the RANK-RELATIVE copy (dm_init uploads ep_owner_relative); the
+/// one law (owner == 0 -> 4, else 5) then serves both ranks — an absolute table would be correct on rank 0
+/// only and INVERTED on rank 1.  The guard (ep_tier_owned) and the boot log read the absolute table.
+inline std::vector<int8_t> ep_owner_relative(const std::vector<int8_t>& owner, int rank) {
+    std::vector<int8_t> rel(owner.size());
+    for (size_t i = 0; i < owner.size(); ++i) {
+        const int8_t own = owner[i];
+        rel[i] = own == (int8_t) rank ? 0 : (own == (int8_t) (1 - rank) ? 1 : -1);
+    }
+    return rel;
+}
+
 }  // namespace basalt::core

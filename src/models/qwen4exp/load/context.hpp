@@ -89,6 +89,8 @@ struct Context {
     const bool* df_on = nullptr;
     uint64_t window_arena_planned = 0;   ///< the verify window's arena the auto cache was sized for (0: not sized)
     uint64_t pin_map_bytes = 0;          ///< per-card device page tables for portable pinned host memory
+    int64_t tp1_headroom = 0;            ///< A2.5: the reserve rank 0's auto cache left free — rank 1's cache leaves
+                                         ///< the same headroom free (same hardware) plus its split rows and overhead
     basalt::core::DmtpDrafter* dmtp = nullptr;
     const bool* dm_on = nullptr;
     const basalt::core::QsaState *const* mtp_kv = nullptr;

@@ -335,6 +335,9 @@ int cache_size(Context& context) {
         }
         if (!profile.empty()) slots = std::min<int64_t>(slots, (int64_t) profile.size());
         o.expert_cache = (int) std::max<int64_t>(slots, 0);
+        // A2.5: stash the headroom this card's cache leaves free — rank 1 of a TP pair is sized against the same
+        // figure (it runs its own window + arena + prompt path, and the two cards are the same hardware).
+        context.tp1_headroom = reserve;
         basalt::log::info("basalt generate", "expert cache auto: %.2f GiB free, %d MiB reserved (+%lld MiB for the "
                              "draft head, +%lld MiB for what the start loads after, +%lld MiB for the first requests) -> "
                              "%d slots",

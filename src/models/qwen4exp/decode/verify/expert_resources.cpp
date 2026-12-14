@@ -282,9 +282,15 @@ bool Verifier::dm_init(std::string& err) {
         d->ep_res = ep_res_.data();
         d->ep_ptab = ep_ptab_.data();
         if (ep_ingraph_ && ep_tier_) {   // A2.5: the ownership table's device copy (static per start — the
-            // route kernel reads it per layer; no per-window dm_sync churn)
+            // route kernel reads it per layer; no per-window dm_sync churn).  The copy is RANK-RELATIVE:
+            // 0 where THIS rank owns the entry (its pool serves it, kind 4), 1 where the peer owns it
+            // (kind 5) — dm_init makes it so from the deal's absolute table, so the one law in dm_ram_tier
+            // (owner == 0 -> 4) serves both ranks; an absolute table would be correct on rank 0 only and
+            // INVERTED on rank 1.  The guard above and the log below read the absolute table.
+            const int rank = tp_rank_ >= 0 ? tp_rank_ : (device_ == 0 ? 0 : 1);
+            const std::vector<int8_t> owner_rel = basalt::core::ep_owner_relative(ep_owner_, rank);
             ok = cudaMalloc((void**) &d->ep_owner_d, (size_t) LE) == cudaSuccess &&
-                 cudaMemcpy(d->ep_owner_d, ep_owner_.data(), (size_t) LE, cudaMemcpyHostToDevice) == cudaSuccess;
+                 cudaMemcpy(d->ep_owner_d, owner_rel.data(), (size_t) LE, cudaMemcpyHostToDevice) == cudaSuccess;
             if (!ok) { err = "EP ingraph tier: the deal-ownership table's device copy"; return false; }
             ep_tier_ingraph_ = true;
             int64_t n0 = 0;
@@ -292,8 +298,8 @@ bool Verifier::dm_init(std::string& err) {
                 if (ep_owner_[i] == 0) ++n0;
             basalt::log::info("basalt verify",
                               "EP ingraph + RAM tier: the cold experts pool-served by deal ownership "
-                              "(%lld rank-0's, %lld rank-1's of %lld)", (long long) n0,
-                              (long long) ((size_t) LE - (size_t) n0), (long long) LE);
+                              "(%lld rank-0's, %lld rank-1's of %lld; this rank %d)", (long long) n0,
+                              (long long) ((size_t) LE - (size_t) n0), (long long) LE, rank);
         }
         std::vector<NativeExpertLayout> ls((size_t) g.n_layers);
         for (int64_t l = 0; l < g.n_layers; ++l) {

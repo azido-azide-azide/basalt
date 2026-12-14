@@ -294,10 +294,12 @@ void dec_moe_combine(const float* parts, const float* peer_rows_m, const float* 
 
 /// A2.5 — the RAM tier's kind split, the one law both the route kernel and the tests read.  The route
 /// kernel's else bucket (an entry no residency row holds): under the EP ingraph tier it splits by the
-/// static deal ownership — 4 = this rank's RAM-cold (its pool serves it, its combine reads the row),
-/// 5 = the peer's RAM-cold (the peer's pool serves it; this rank's combine reads nothing and the
-/// all-reduce counts the peer's half).  Off-tier (or an entry a residency holds): the caller's own
-/// answer — 0/2/3+q stay, and the else bucket is the CPU pool's -1.
+/// deal ownership — `owner` is the RANK-RELATIVE table dm_init uploads (0: this rank owns the entry,
+/// 1: the peer does), so the one law serves both ranks: 4 = this rank's RAM-cold (its pool serves it,
+/// its combine reads the row), 5 = the peer's RAM-cold (the peer's pool serves it; this rank's combine
+/// reads nothing and the all-reduce counts the peer's half).  An ABSOLUTE table would be correct on rank
+/// 0 only and INVERTED on rank 1.  Off-tier (or an entry a residency holds): the caller's own answer —
+/// 0/2/3+q stay, and the else bucket is the CPU pool's -1.
 DM_TIER_HD inline int dm_ram_tier(int32_t owner, bool tier) {
     if (!tier) return -1;
     return owner == 0 ? 4 : 5;
