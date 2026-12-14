@@ -10,11 +10,11 @@ namespace {
 __global__ void __launch_bounds__(kDmThreads) dm_route_kernel(DmRouteArgs a) {
     __shared__ int32_t s_ids[kDmCap], s_kind[kDmCap], s_first[kDmCap], s_cnt[kDmCap], s_gstart[kDmCap];
     __shared__ int32_t s_gidx[kDmCap], s_pos[kDmCap];
-    __shared__ int32_t s_ncpu, s_npeer, s_ng, s_ne, s_nx[kDmMaxX];
+    __shared__ int32_t s_ncpu, s_npeer, s_ng, s_ne, s_nx[kDmMaxX], s_n4, s_n5;
     if (a.sh_gw != nullptr) pdl_trigger();   // the next kernel may start (only weights before its wait)
     const int tid = threadIdx.x, n = a.n_tok * a.k;
     pdl_wait();   // DEC_PDL2: launched during the router's tail
-    if (tid == 0) { s_ncpu = 0; s_npeer = 0; }
+    if (tid == 0) { s_ncpu = 0; s_npeer = 0; s_n4 = 0; s_n5 = 0; }
     if (tid < kDmMaxX) s_nx[tid] = 0;
     if (tid < n) s_ids[tid] = a.ids[tid];
     __syncthreads();
@@ -44,9 +44,14 @@ __global__ void __launch_bounds__(kDmThreads) dm_route_kernel(DmRouteArgs a) {
         __syncthreads();
     }
     if (tid < n) {
-        if (s_kind[tid] < 0) atomicAdd(&s_ncpu, 1);
-        else if (s_kind[tid] == 2) atomicAdd(&s_npeer, 1);
-        else if (s_kind[tid] >= 3) atomicAdd(&s_nx[s_kind[tid] - 3], 1);
+        const int32_t kd = s_kind[tid];
+        // A2.5: kinds 4 / 5 (the EP ingraph tier's ownership split) are counted apart — they are not
+        // further peers (3 + q) and not the CPU pool's -1
+        if (kd < 0) atomicAdd(&s_ncpu, 1);
+        else if (kd == 2) atomicAdd(&s_npeer, 1);
+        else if (kd == 4) atomicAdd(&s_n4, 1);
+        else if (kd == 5) atomicAdd(&s_n5, 1);
+        else if (kd >= 3) atomicAdd(&s_nx[kd - 3], 1);
     }
     __syncthreads();
     int npeers = s_npeer;   // every peer's entries
@@ -118,7 +123,8 @@ __global__ void __launch_bounds__(kDmThreads) dm_route_kernel(DmRouteArgs a) {
         if (i < nv) {   // n_embd is a multiple of 256: whole warps
             const float xi = a.x[i];
             if (plan || ((npeers > 0 || a.rows) && !a.xh)) q8_1_store(xi, (block_q8_1*) xq, i);
-            if (pub && s_ncpu > 0) a.x_m[i] = xi;
+            // the pool's float rows: the CPU entries (s_ncpu) and the EP ingraph tier's own RAM-cold ones (s_n4)
+            if (pub && (s_ncpu > 0 || s_n4 > 0)) a.x_m[i] = xi;
             // the peers' f16 rows: the first eight values of a 16-value group write its pairs (v_j, v_{j+8})
             if (pub && a.xh && (npeers > 0 || a.rows) && (i & 15) < 8)
                 ((uint32_t*) a.xh_m)[(i >> 4) * 8 + (i & 7)] =

@@ -314,8 +314,13 @@ int token_path(Context& context) {
                                           (long long) neg, (long long) mismatch);
                 }
             }
-            basalt::log::info("basalt generate", "TP=2 MoE residency: rank 0 %lld + rank 1 %lld half-experts (100%% resident on both GPUs, 0 misses)",
-                              (long long) resident, (long long) res1);
+            const int64_t n_pairs = (int64_t) g.n_layers * (int64_t) g.n_expert;
+            if (resident + res1 >= 2 * n_pairs)
+                basalt::log::info("basalt generate", "TP=2 MoE residency: rank 0 %lld + rank 1 %lld half-experts (100%% resident on both GPUs, 0 misses)",
+                                  (long long) resident, (long long) res1);
+            else   // A2.5: the RAM tier holds the cold experts (the pool serves them on their owner's rank)
+                basalt::log::info("basalt generate", "TP=2 MoE residency: rank 0 %lld + rank 1 %lld half-experts in VRAM, %lld cold experts are the RAM tier's",
+                                  (long long) resident, (long long) res1, (long long) (2 * n_pairs - resident - res1));
         }
         thits.cache_base = drive.d.cache_base;
         thits.blob = drive.d.cache_blob;

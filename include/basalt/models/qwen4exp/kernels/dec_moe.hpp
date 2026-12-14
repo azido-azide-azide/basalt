@@ -29,7 +29,8 @@ struct DmRing {
     int32_t n_tok = 0, layer = 0, n_vram = 0, n_peer = 0, n_cpu = 0, pad[3] = {};
     int32_t ids[kDmCap] = {};
     int32_t kind[kDmCap] = {};       ///< 0: CUDA0's VRAM tier, 2: the peer card, 3 + q: further peer q, -1: the CPU
-                                     ///< pool; a further peer's own ring holds its entries as 2 and every other GPU's as 0
+                                     ///< pool; 4 / 5 (A2.5, EP ingraph + RAM tier only): own / peer RAM-cold;
+                                     ///< a further peer's own ring holds its entries as 2 and every other GPU's as 0
 };
 
 /// CUDA0's grouped plan (native_expert_grouped's lists) and every entry's tier, on the device.
@@ -38,7 +39,8 @@ struct DmPlan {
     int32_t start[kDmCap + 1];
     int32_t dst[kDmCap];
     int32_t tok[kDmCap];
-    int32_t kind[kDmCap];            ///< 0 CUDA0's VRAM tier, 2 + the peers, -1 the CPU pool
+    int32_t kind[kDmCap];            ///< 0 CUDA0's VRAM tier, 2 + the peers, -1 the CPU pool, 4 / 5 own / peer
+                                     ///< RAM-cold (A2.5, EP ingraph + tier only)
     unsigned long long ptr[kDmCap];
 };
 
@@ -87,6 +89,10 @@ struct DmRouteArgs {
     /// for the layer's next window
     unsigned int* pub_ctr = nullptr;
     unsigned int pub_target = 0;
+    /// A2.5 (EP ingraph + RAM tier): this layer's deal-ownership row (0 this rank, 1 the peer), device;
+    /// null: no tier — an entry no residency holds goes to the CPU pool (kind -1) as always.  (Last field:
+    /// the PDL order audit reads the parameters by offset — adding a field anywhere else shifts them all.)
+    const int8_t* owner = nullptr;
 };
 /// Blocks dec_moe_route launches for `n_tok` rows (the arrival counter advances by this much).
 int dec_moe_route_blocks(int n_tok, int n_embd);
@@ -279,5 +285,45 @@ void dec_moe_combine(const float* parts, const float* peer_rows_m, const float* 
                      void* stream, bool dep = false, const volatile uint32_t* tag_done = nullptr,
                      const volatile uint32_t* cpu_done = nullptr, unsigned int* cpu_seen = nullptr,
                      const float* shared_gate = nullptr);
+
+#if defined(__CUDACC__)
+#define DM_TIER_HD __host__ __device__
+#else
+#define DM_TIER_HD
+#endif
+
+/// A2.5 — the RAM tier's kind split, the one law both the route kernel and the tests read.  The route
+/// kernel's else bucket (an entry no residency row holds): under the EP ingraph tier it splits by the
+/// static deal ownership — 4 = this rank's RAM-cold (its pool serves it, its combine reads the row),
+/// 5 = the peer's RAM-cold (the peer's pool serves it; this rank's combine reads nothing and the
+/// all-reduce counts the peer's half).  Off-tier (or an entry a residency holds): the caller's own
+/// answer — 0/2/3+q stay, and the else bucket is the CPU pool's -1.
+DM_TIER_HD inline int dm_ram_tier(int32_t owner, bool tier) {
+    if (!tier) return -1;
+    return owner == 0 ? 4 : 5;
+}
+
+/// A2.5 — which buffer the EP ingraph tier combine reads entry `kind`'s row from: 0 the parts (this
+/// rank's VRAM-hot, kind 0), 1 the pool's mapped rows (this rank's RAM-cold, kind 4), -1 nowhere — the
+/// entry contributes an exact 0.0 and the peer rank's combine plus the window's all-reduce count it
+/// (kinds 2/5: peer-owned, 3+q: further peers, -1: the route's duplicate-id edge).
+DM_TIER_HD inline int dm_combine_tier_source(int32_t kind) {
+    if (kind == 0) return 0;
+    if (kind == 4) return 1;
+    return -1;
+}
+
+/// The layer's FFN output under the EP ingraph + RAM tier (A2.5): the router-order FP32 sum of the
+/// kind-0 parts rows, the kind-4 rows from the pool's mapped buffer `cpu_rows_m` and `shared`, in
+/// native_moe_combine_multi's order — every other kind contributes an exact 0.0 (dm_combine_tier_source).
+/// The peer rank's combine + the window's tp_allreduce count the peer-owned picks; no peer rows are
+/// read.  When the window holds kind-4 entries the pool's completion word is waited for first
+/// (`cpu_done` >= ring, one thread of block (0, 0) waits and passes the ring on through `cpu_seen` —
+/// the same relay the doorbell combine's cpu_done uses; `cpu_seen` steps through each window's rings
+/// in order).  `shared_gate` as dec_moe_combine's.  Requires n_embd % 4 == 0 and k <= 10.
+void dec_moe_combine_tier(const float* parts, const float* cpu_rows_m, const DmPlan* plan, const float* weights,
+                          const float* shared, float* output, int64_t n_embd, int64_t k, int n_tok,
+                          const volatile uint32_t* cpu_done, unsigned int* cpu_seen, uint32_t ring, void* stream,
+                          const float* shared_gate = nullptr);
 
 }  // namespace basalt::kernels

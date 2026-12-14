@@ -420,6 +420,10 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
         ra.n_expert = (int) g.n_expert; ra.layer = (int) l;
         ra.res0 = v_.dm_->res0 + l * g.n_expert;
         ra.res1 = v_.dm_->pdev >= 0 ? v_.dm_->res1 + l * g.n_expert : nullptr;
+        // A2.5: the EP ingraph tier's deal-ownership row — the route's else bucket splits by it
+        // (kinds 4 / 5); null without the tier (the else bucket stays the CPU pool's -1)
+        ra.owner = v_.ep_tier_ingraph() && v_.dm_->ep_owner_d != nullptr
+                     ? v_.dm_->ep_owner_d + l * g.n_expert : nullptr;
         ra.cache_base = v_.hits_.cache_base; ra.slot_off = v_.dm_->slot_off; ra.blob = (long long) v_.hits_.blob;
         ra.plan = v_.dm_->plan; ra.xq = v_.nat_xq_;
         const int64_t r = l - v_.lb_;

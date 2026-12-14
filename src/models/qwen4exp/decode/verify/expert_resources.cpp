@@ -4,6 +4,7 @@
 #include "expert_plan.hpp"
 #include "basalt/core/load_progress.hpp"
 #include "basalt/models/qwen4exp/decode/verify.hpp"
+#include "basalt/models/qwen4exp/decode/ep_tier.hpp"
 #include "basalt/core/diag.hpp"
 #include "basalt/models/qwen4exp/decode/native_head.hpp"
 #include "basalt/models/qwen4exp/decode/gdn_head_split.hpp"
@@ -52,17 +53,9 @@ using namespace verify_detail;
 
 // EP ingraph coverage (A2 init guard): every (layer, expert) of the table is owned by one of the two ranks —
 // the local residency (h_res) or the peer's (ep_res) — so the device plan never files an entry for the CPU
-// pool (counts[3] > 0), which the in-graph combine has no path to serve.  False with the first uncovered (l, e).
-static bool ep_ingraph_covered(const int32_t* h_res, const int32_t* ep_res, size_t n, int64_t n_expert,
-                               int64_t& bad_l, int64_t& bad_e) {
-    for (size_t i = 0; i < n; ++i) {
-        if ((h_res != nullptr && h_res[i] >= 0) || (ep_res != nullptr && ep_res[i] >= 0)) continue;
-        bad_l = (int64_t) (i / (size_t) n_expert);
-        bad_e = (int64_t) (i % (size_t) n_expert);
-        return false;
-    }
-    return true;
-}
+// pool (counts[3] > 0), which the in-graph combine has no path to serve.  False with the first uncovered
+// (l, e).  (A2.5 moves it to decode/ep_tier.hpp with the tier's own guard — ep_tier_owned — so the CPU
+// tests read both laws from one place.)
 
 // The staged copies of the last batch window, in ns: [layer * 2] the copy's start and [layer * 2 + 1] its end (0: none this window)
 bool Verifier::link_stamps(std::vector<unsigned long long>& out) {
@@ -268,7 +261,17 @@ bool Verifier::dm_init(std::string& err) {
         // EP/TP2 doorbell: the peer tier is the other rank's expert shard. No PeerExperts
         // (device 0 is not a legal tier, the cache belongs to the TP structure): residency and
         // blob addresses come from set_ep_peer; --dm-peer-blocks sizes the serving kernel.
-        if (ep_ingraph_) {   // A2 init guard: the in-graph combine serves no CPU entry — every expert must be owned by one of the two ranks
+        if (ep_ingraph_ && ep_tier_) {   // A2.5 init guard: the RAM tier serves the cold experts (the pool,
+            // on their deal owner's rank), so VRAM coverage is not the invariant — the static deal is
+            int64_t bad = 0;
+            if (!ep_tier_owned(ep_owner_.empty() ? nullptr : ep_owner_.data(), (size_t) LE, bad)) {
+                err = bad < 0
+                    ? "EP ingraph tier: the deal-ownership table is missing or undersized"
+                    : "EP ingraph tier: the deal-ownership table has no rank at entry " + std::to_string(bad);
+                return false;
+            }
+        } else if (ep_ingraph_) {   // A2 init guard: the in-graph combine serves no CPU entry — every expert
+            // must be owned by one of the two ranks' VRAM
             int64_t bl = 0, be = 0;
             if (!ep_ingraph_covered(hits_.h_res, ep_res_.data(), (size_t) LE, g.n_expert, bl, be)) {
                 err = "EP ingraph: expert (" + std::to_string(bl) + "," + std::to_string(be) + ") owned by neither rank";
@@ -278,6 +281,20 @@ bool Verifier::dm_init(std::string& err) {
         d->pdev = ep_dev_;
         d->ep_res = ep_res_.data();
         d->ep_ptab = ep_ptab_.data();
+        if (ep_ingraph_ && ep_tier_) {   // A2.5: the ownership table's device copy (static per start — the
+            // route kernel reads it per layer; no per-window dm_sync churn)
+            ok = cudaMalloc((void**) &d->ep_owner_d, (size_t) LE) == cudaSuccess &&
+                 cudaMemcpy(d->ep_owner_d, ep_owner_.data(), (size_t) LE, cudaMemcpyHostToDevice) == cudaSuccess;
+            if (!ok) { err = "EP ingraph tier: the deal-ownership table's device copy"; return false; }
+            ep_tier_ingraph_ = true;
+            int64_t n0 = 0;
+            for (size_t i = 0; i < (size_t) LE; ++i)
+                if (ep_owner_[i] == 0) ++n0;
+            basalt::log::info("basalt verify",
+                              "EP ingraph + RAM tier: the cold experts pool-served by deal ownership "
+                              "(%lld rank-0's, %lld rank-1's of %lld)", (long long) n0,
+                              (long long) ((size_t) LE - (size_t) n0), (long long) LE);
+        }
         std::vector<NativeExpertLayout> ls((size_t) g.n_layers);
         for (int64_t l = 0; l < g.n_layers; ++l) {
             const auto& f = lay.fmt[(size_t) l];
@@ -366,7 +383,7 @@ void Verifier::dm_free() {
     for (void* p : {(void*) d->res0, (void*) d->res1, (void*) d->plan, (void*) d->ctr, (void*) d->slot_off, d->vscr,
                     (void*) d->vsync, d->xq_pub, (void*) d->wstat,
                     (void*) d->ptab0, (void*) d->pub, (void*) d->cseen, (void*) d->landed,
-                    (void*) d->route_counts})
+                    (void*) d->route_counts, (void*) d->ep_owner_d})
         if (p) cudaFree(p);
     if (d->pin) cudaFreeHost(d->pin);
     if (d->landed_pin) cudaFreeHost(d->landed_pin);

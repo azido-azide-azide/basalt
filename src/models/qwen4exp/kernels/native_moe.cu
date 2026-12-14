@@ -259,6 +259,88 @@ __global__ void dm_combine4_kernel(const float* __restrict__ parts, const float*
     *reinterpret_cast<float4*>(output + tk * n_embd + col) = make_float4(sx, sy, sz, sw);
 }
 constexpr bool dm_combine4_on() { return true; }
+
+// A2.5: the EP ingraph tier combine — dm_combine4's sums with the peer component removed and the mapped
+// component restricted to kind 4 (this rank's RAM-cold, the pool's rows); every other kind contributes an
+// exact 0.0 (dm_combine_tier_source) and the peer rank's combine + the window's all-reduce count it.
+// The pool's completion word is waited for inside the launch when the window holds kind-4 entries — the
+// WAITC relay: one thread of block (0, 0) waits for cpu_done >= ring and passes the ring on through
+// cpu_seen, the others read the pool's rows once it has.
+template<int KM>
+__global__ void dm_combine_tier_kernel(const float* __restrict__ parts, const float* __restrict__ cpu_rows,
+                                       const DmPlan* __restrict__ plan, const float* __restrict__ weights,
+                                       const float* __restrict__ shared, float* __restrict__ output,
+                                       int64_t n_embd, int k, int n_tok,
+                                       const volatile uint32_t* cpu_done, unsigned* cpu_seen, uint32_t ring,
+                                       const float* __restrict__ sh_gate) {
+    __shared__ int s_kind[16];
+    __shared__ int s_any4;
+    const int64_t tk = blockIdx.y;
+    if (threadIdx.x < k) s_kind[threadIdx.x] = plan->kind[tk * k + threadIdx.x];
+    if (threadIdx.x == 0) s_any4 = 0;
+    __syncthreads();
+    // the wait is window-wide, so every block decides it from the plan's own kinds (n_tok * k <= kDmCap)
+    for (int i = threadIdx.x; i < n_tok * k; i += blockDim.x)
+        if (plan->kind[i] == 4) atomicOr(&s_any4, 1);
+    __syncthreads();
+    const bool any4 = s_any4 != 0;
+    const int64_t col = 4 * (int64_t(blockIdx.x) * blockDim.x + threadIdx.x);
+    const bool live = col < n_embd;
+    weights += tk * k;
+    float4 v[KM];
+    float w[KM];
+    // every entry's parts row and weight, the shared row and its gate load in one round with the kinds (a
+    // non-kind-0 entry's parts row is read and not used — A2.5's tail memsets parts, so it is +0.0), so no
+    // load waits for an earlier one to arrive
+#pragma unroll
+    for (int j = 0; j < KM; ++j) {
+        if (live && j < k) {
+            w[j] = weights[j];
+            v[j] = *reinterpret_cast<const float4*>(parts + (tk * k + j) * n_embd + col);
+        }
+    }
+    float4 h = shared && live ? *reinterpret_cast<const float4*>(shared + tk * n_embd + col)
+                              : make_float4(0.f, 0.f, 0.f, 0.f);
+    const float gt = shared && sh_gate ? sh_gate[tk] : 1.0f;
+    if (!live) return;   // (thread 0 of block (0, 0), the waiter, has column 0)
+    if (any4) {
+        // as the doorbell combine's WAITC: the pool's word once; the ring passed on through cpu_seen
+        if (blockIdx.x == 0 && blockIdx.y == 0 && threadIdx.x == 0) {
+            st_release_gpu(cpu_seen, ring | 0x80000000u);   // waiting for the pool
+            while (*cpu_done < ring) __nanosleep(64);
+            __threadfence_system();
+            st_release_gpu(cpu_seen, ring);
+        }
+        while (ld_acquire_gpu(cpu_seen) != ring) __nanosleep(32);
+    }
+    // the kind-4 rows read in place (the pool wrote them before it raised the word); the other kinds' mapped
+    // rows are never read — under the tier they hold stale data, and the kind-gated reads are what makes
+    // zeroing them unnecessary
+#pragma unroll
+    for (int j = 0; j < KM; ++j) {
+        if (j >= k) break;
+        if (s_kind[j] == 4)
+            v[j] = __ldcv(reinterpret_cast<const float4*>(cpu_rows + (tk * k + j) * n_embd + col));
+        else if (s_kind[j] == 0)
+            v[j] = make_float4(__fadd_rn(0.0f, v[j].x), __fadd_rn(0.0f, v[j].y), __fadd_rn(0.0f, v[j].z),
+                               __fadd_rn(0.0f, v[j].w));
+        else
+            v[j] = make_float4(0.f, 0.f, 0.f, 0.f);
+    }
+    if (shared && sh_gate)   // the shared expert's gate, as its own kernel applied it
+        h = make_float4(sh_mul(h.x, gt), sh_mul(h.y, gt), sh_mul(h.z, gt), sh_mul(h.w, gt));
+    float sx = v[0].x * w[0], sy = v[0].y * w[0], sz = v[0].z * w[0], sw = v[0].w * w[0];
+#pragma unroll
+    for (int j = 1; j < KM; ++j) {
+        if (j >= k) break;
+        sx += v[j].x * w[j];
+        sy += v[j].y * w[j];
+        sz += v[j].z * w[j];
+        sw += v[j].w * w[j];
+    }
+    if (shared) { sx += h.x; sy += h.y; sz += h.z; sw += h.w; }
+    *reinterpret_cast<float4*>(output + tk * n_embd + col) = make_float4(sx, sy, sz, sw);
+}
 }  // namespace
 
 void dec_moe_combine(const float* parts, const float* peer_rows_m, const float* cpu_rows_m, const DmPlan* plan,
@@ -305,4 +387,22 @@ void dec_moe_combine(const float* parts, const float* peer_rows_m, const float* 
     const auto error = cudaGetLastError();
     if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
 }
+
+void dec_moe_combine_tier(const float* parts, const float* cpu_rows_m, const DmPlan* plan, const float* weights,
+                          const float* shared, float* output, int64_t n_embd, int64_t k, int n_tok,
+                          const volatile uint32_t* cpu_done, unsigned int* cpu_seen, uint32_t ring, void* stream,
+                          const float* shared_gate) {
+    if (!stream || n_embd <= 0 || n_embd % 4 != 0 || k < 1 || k > 10 || n_tok < 1 ||
+        cpu_done == nullptr || cpu_seen == nullptr)
+        throw std::invalid_argument(
+            "dec_moe_combine_tier requires a stream, a 4-aligned width, 1..10 experts, tokens and the pool's words");
+    cudaLaunchConfig_t cfg{};
+    cfg.gridDim = dim3(unsigned((n_embd / 4 + 127) / 128), (unsigned) n_tok);
+    cfg.blockDim = dim3(128);
+    cfg.stream = static_cast<cudaStream_t>(stream);
+    (void) cudaLaunchKernelEx(&cfg, dm_combine_tier_kernel<10>, parts, cpu_rows_m, plan, weights, shared, output,
+                              n_embd, int(k), n_tok, cpu_done, cpu_seen, ring, shared_gate);
+    const auto error = cudaGetLastError();
+    if (error != cudaSuccess) throw std::runtime_error(cudaGetErrorString(error));
 }
+}  // namespace basalt::kernels

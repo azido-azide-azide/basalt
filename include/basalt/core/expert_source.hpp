@@ -211,6 +211,9 @@ struct GpuPlanSink {
     /// the window planned this layer on the device; ext_kind[i] is entry i's tier (0 CUDA0, 2 the peer, -1 the CPU).
     /// The pool then computes only the CPU entries, publishes no plan and launches no peer.
     const int32_t* ext_kind = nullptr;
+    /// A2.5: the device plan carries the EP ingraph tier's ownership split (ext_kind 4 = this rank's
+    /// RAM-cold, 5 the peer's); the pool then serves exactly the kind-4 entries (ep_pool_serves).
+    bool ext_ingraph_tier = false;
 };
 
 

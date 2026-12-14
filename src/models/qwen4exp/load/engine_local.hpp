@@ -228,6 +228,7 @@ struct TpPeer {
     basalt::core::ExpertCache cache;
     std::vector<std::pair<int32_t, int32_t>> profile;    ///< rank 1's experts: whole, dealt alternately by activity
     std::vector<int32_t> host_res;                       ///< rank 1's residency table [n_layers * n_expert]
+    std::vector<int8_t> ep_owner;                        ///< A2.5: the deal's (l, e)-indexed owner (0 rank 0, 1 rank 1)
     int32_t* d_res = nullptr;                            ///< rank 1's device residency table
     basalt::core::Verifier ver;
     basalt::prefill::Prefill sp;
