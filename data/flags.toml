@@ -428,6 +428,9 @@ diag-tier-vram.flag = {value = "N", type = "int", default = -1}
 diag-tier-vram.doc_in = "diag-tier-ram"
 diag-tree-verify.flag = {models = ["qwen35", "qwen35moe"]}
 diag-tree-verify.doc = {binary = "CLI", text = "Qwen3.8-27B: also run each plain verify window as a chain-shaped tree window and compare the two."}
+dm-peer-blocks.flag = {value = "N", type = "int", default = 0, models = ["qwen4exp"]}
+ep-mode.flag = {value = "ingraph|doorbell", type = "choice", choices = ["ingraph", "doorbell"], error = "--ep-mode: ingraph or doorbell", models = ["qwen4exp"]}
+ep-mode.doc = {binary = "CLI, serve", text = "Tensor mode: how the pair's decode windows return the expert rows. `ingraph` (the default with `gpu-mode tensor`): each rank combines the experts it owns in the window and the all-reduce sums the halves, and no serving kernel runs. `doorbell`: the peer card serves the other rank's picks with its persistent kernel. Without it the pair picks ingraph."}
 image.flag = {value = "FILE", type = "string"}
 image.help = "a picture for the one-shot prompt: its embedding block goes before the prompt\ntoken at --image-at N (every --image needs one; they rise and stay inside the prompt)"
 image.doc = {binary = "CLI, serve", default = "", text = "A picture for the one-shot prompt: its embedding block goes before the prompt token at index N (every `--image` needs an `--image-at`; they rise and stay inside the prompt). `--image-pad-id` is the prompt token that stands for a picture's rows (`--serve`; default the pack's)."}

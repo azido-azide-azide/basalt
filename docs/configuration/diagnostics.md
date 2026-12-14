@@ -73,6 +73,7 @@ other slots' work and must not be summed across slots.
 | `--diag-tree-verify` | CLI | Qwen3.8-27B: also run each plain verify window as a chain-shaped tree window and compare the two. |
 | `--diag-teacher` | CLI | DeepSeek with `--spec-oracle`: teacher-forces the file's tokens and counts differing picks. |
 | `--diag-tensor-link` | CLI, serve | Tensor mode: force the pair's all-reduce link. `p2p` keeps the mailboxes in the peer's VRAM; `host` uses one mapped pinned host region both cards address. Without it the pair picks p2p when CUDA reports peer access both ways. |
+| `--ep-mode` | CLI, serve | Tensor mode: how the pair's decode windows return the expert rows. `ingraph` (the default with `gpu-mode tensor`): each rank combines the experts it owns in the window and the all-reduce sums the halves, and no serving kernel runs. `doorbell`: the peer card serves the other rank's picks with its persistent kernel. Without it the pair picks ingraph. |
 | `--diag-tier-frozen` | CLI, serve | Expert tier: no bus fetches and no promotions, so which experts run on the card never changes after load. A repeatability knob for reproducing or bisecting a run, not a way to fit more or go faster. One flag for every model. |
 | `--diag-drafter-gpu DEV` | CLI, serve | DeepSeek: the card the drafter runs on. |
 | `--force-zero-doorbell` | serve | Scheduling test on a card that cannot hold every expert. The output is wrong by design. |
