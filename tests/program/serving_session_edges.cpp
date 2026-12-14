@@ -3,6 +3,7 @@
 #include "basalt/platform/file.hpp"
 #include "basalt/platform/system.hpp"
 
+#include <chrono>
 #include <filesystem>
 
 using namespace serving_session_test;
@@ -150,6 +151,24 @@ void serving_session_edges() {
               "gating mid-prompt prefix sharing keeps ordinary checkpoint copying enabled");
         check(gated.runtime->prefix_min() == 0 && gated.runtime->shared_prompt_cuts(leader).empty(),
               "adapters with shares_prompt_prefixes() == false disable coalescing even with copy and RAM tier enabled");
+    }
+    {
+        Fixture fixture(true);
+        constexpr int n = 1 << 20;
+        fixture.options.max_context = n + 8;
+        std::vector<int32_t> leader(n, 9);
+        fixture.hold(leader);
+        for (int tail = 2; tail <= 6; ++tail) {
+            leader[(size_t) (n - tail)] = 10;
+            fixture.hold(leader);
+            leader[(size_t) (n - tail)] = 9;
+        }
+        const auto start = std::chrono::steady_clock::now();
+        const auto cuts = fixture.runtime->shared_prompt_cuts(leader);
+        const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
+        check(cuts == std::vector<int64_t>{n - 6, n - 5, n - 4, n - 3, n - 2},
+              "million-token prompts keep each late divergence and omit the leader's own end");
+        std::printf("shared_prompt_cuts: 6 held x %d tokens in %.3f ms\n", n, elapsed.count());
     }
     {
         Fixture fixture(true);
