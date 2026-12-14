@@ -315,7 +315,9 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
     // the read's router items also dot the shared expert's gate input and write its q8_1 rows: its side branch is
     // its three projections (gate and up side by side), and post's combine applies the gate
     const WeightRef* w_gi = v.get("ffn_gate_inp_shexp.weight");
-    sh_read = glue_on && w_gi != nullptr && w_gi->bytes == (uint64_t) N * 2 && ((uintptr_t) w_gi->data & 15u) == 0;
+    // ingraph: the combine (native_moe_combine_multi) has no shared-gate hook, so the shared expert gates
+    // itself (shared_expert_multi's own gate dot + sigmoid) instead of the read dotting it for the combine
+    sh_read = glue_on && !v_.ep_ingraph_ && w_gi != nullptr && w_gi->bytes == (uint64_t) N * 2 && ((uintptr_t) w_gi->data & 15u) == 0;
     {
         PdlScope ps(pdl);   // after the out projection's kernel
         if (dec_hc) {
