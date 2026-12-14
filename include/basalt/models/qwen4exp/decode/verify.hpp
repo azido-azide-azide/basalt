@@ -167,11 +167,16 @@ public:
     void set_ep_peer(int dev, const std::vector<int32_t>& res, const std::vector<uint64_t>& ptab, int blocks) {
         ep_dev_ = dev; ep_res_ = res; ep_ptab_ = ptab; ep_blocks_ = blocks;
     }
+    /// EP/TP2 in-graph combine (--ep-mode ingraph): the decode windows' peer entries are computed by the
+    /// peer rank's own window and summed by the window's all-reduce — no serving kernel launches and the
+    /// dm tail's combine is the TP shape (native_moe_combine_multi + tp_allreduce_f32). Before init.
+    void set_ep_ingraph(bool on) { ep_ingraph_ = on; }
   private:
     int ep_dev_ = -1;
     std::vector<int32_t> ep_res_;
     std::vector<uint64_t> ep_ptab_;
     int ep_blocks_ = 0;
+    bool ep_ingraph_ = false;
   public:
     /// A further peer card's expert tier, served like the first by a persistent kernel of its own (its own ring,
     /// doorbell and done word); only with the device-planned MoE tail.  Before init, after set_peer.

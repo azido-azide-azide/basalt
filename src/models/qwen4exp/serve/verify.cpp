@@ -179,6 +179,13 @@ int Engine::init_verify() {
     }
     ver.set_route_tail_skip(o.route.tail_skip);
     ver.set_route_prior(o.route.prior);
+    // --ep-mode: the decode windows' EP combine. Auto (no flag): ingraph with the pair, the doorbell
+    // otherwise; an explicit ingraph needs the pair to combine against.
+    if (o.ep_mode == "ingraph" && !tp.active) {
+        basalt::log::error("basalt serve", "--ep-mode ingraph needs --gpu-mode tensor");
+        return 1;
+    }
+    const bool ep_ingraph = tp.active && o.ep_mode != "doorbell";
     if (tp.active) {
         const basalt::core::OnDevice on1(tp.dev);
         basalt::core::VerifyHits vh1;
@@ -210,6 +217,12 @@ int Engine::init_verify() {
             ver.set_ep_peer(tp.dev, tp.host_res, ptab_on_rank1, o.dm_peer_blocks);
             tp.ver.set_ep_peer(0, res0, ptab_on_rank0, o.dm_peer_blocks);
         }
+        // --ep-mode ingraph: both ranks' decode windows combine their own experts in-graph and the
+        // window's all-reduce sums the halves; no serving kernel launches on either rank.
+        ver.set_ep_ingraph(ep_ingraph);
+        tp.ver.set_ep_ingraph(ep_ingraph);
+        basalt::log::info("basalt serve", "EP decode windows: %s",
+                          ep_ingraph ? "in-graph combine (--ep-mode ingraph)" : "peer serving kernel (--ep-mode doorbell)");
         if (!tp.ver.init(tp.wt, g, tp.ss, vh1, nullptr, basalt::models::qwen4exp::window_rows(o), err)) {
             basalt::log::error("basalt serve", "TP=2 rank 1 verify init: %s", err.c_str());
             return 1;
