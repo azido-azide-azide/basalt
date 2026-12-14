@@ -32,7 +32,7 @@ bool Verifier::dm_begin(std::string& err, DecodeGaps* gm) {
         dm_->tag_dirty = false;
     }
     std::atomic_thread_fence(std::memory_order_seq_cst);
-    if (dm_->pdev >= 0) {
+    if (dm_->pdev >= 0 && !ep_ingraph_) {   // ingraph: the peer rank's own window computes the other half; no serving kernel (peer_live stays false)
         const OnDevice on(dm_->pdev);
         basalt::kernels::DmPeerArgs pa;
         pa.rings_m = dm_->h_ring; pa.xq_m = dm_->h_xq; pa.xq_stride = dm_->xq_stride;
@@ -87,6 +87,7 @@ bool Verifier::dm_begin(std::string& err, DecodeGaps* gm) {
 // dm-peer-blocks < auto leaves SMs for the graphs.  No-op without an EP peer tier (pdev < 0) or with the
 // tail off; idempotent per window via dm_hoisted_ (reset by dm_end).
 bool Verifier::hoist_peer_serving(std::string& err) {
+    if (ep_ingraph_) return true;   // ingraph: no serving kernel exists to hoist
     if (dm_hoisted_ || !tail_on() || dm_->pdev < 0) return true;
     if (!dm_begin(err, nullptr)) return false;
     dm_hoisted_ = true;
