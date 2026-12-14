@@ -50,6 +50,20 @@ int Verifier::tile_format(int64_t l) const {
 }
 using namespace verify_detail;
 
+// EP ingraph coverage (A2 init guard): every (layer, expert) of the table is owned by one of the two ranks —
+// the local residency (h_res) or the peer's (ep_res) — so the device plan never files an entry for the CPU
+// pool (counts[3] > 0), which the in-graph combine has no path to serve.  False with the first uncovered (l, e).
+static bool ep_ingraph_covered(const int32_t* h_res, const int32_t* ep_res, size_t n, int64_t n_expert,
+                               int64_t& bad_l, int64_t& bad_e) {
+    for (size_t i = 0; i < n; ++i) {
+        if ((h_res != nullptr && h_res[i] >= 0) || (ep_res != nullptr && ep_res[i] >= 0)) continue;
+        bad_l = (int64_t) (i / (size_t) n_expert);
+        bad_e = (int64_t) (i % (size_t) n_expert);
+        return false;
+    }
+    return true;
+}
+
 // The staged copies of the last batch window, in ns: [layer * 2] the copy's start and [layer * 2 + 1] its end (0: none this window)
 bool Verifier::link_stamps(std::vector<unsigned long long>& out) {
     if (link_st_ == nullptr) return false;
@@ -254,6 +268,13 @@ bool Verifier::dm_init(std::string& err) {
         // EP/TP2 doorbell: the peer tier is the other rank's expert shard. No PeerExperts
         // (device 0 is not a legal tier, the cache belongs to the TP structure): residency and
         // blob addresses come from set_ep_peer; --dm-peer-blocks sizes the serving kernel.
+        if (ep_ingraph_) {   // A2 init guard: the in-graph combine serves no CPU entry — every expert must be owned by one of the two ranks
+            int64_t bl = 0, be = 0;
+            if (!ep_ingraph_covered(hits_.h_res, ep_res_.data(), (size_t) LE, g.n_expert, bl, be)) {
+                err = "EP ingraph: expert (" + std::to_string(bl) + "," + std::to_string(be) + ") owned by neither rank";
+                return false;
+            }
+        }
         d->pdev = ep_dev_;
         d->ep_res = ep_res_.data();
         d->ep_ptab = ep_ptab_.data();
