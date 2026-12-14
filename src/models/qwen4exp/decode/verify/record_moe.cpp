@@ -86,6 +86,9 @@ bool Verifier::WindowRecorder::post(int64_t l) {
         basalt::kernels::moe::down_tile(ex, tp, h16, dst_buf, cs);
     };
     if (dm) {   // CUDA0's entries straight into their parts rows; the other tiers are read by the combine
+        if (v_.ep_ingraph_ && v_.tp_sync_ != nullptr) {   // ingraph: the peer's parts rows are never written here (the peer rank's window computes them and the all-reduce sums them) — zero every row first, the stale-data guard
+            cudaMemsetAsync(parts_out, 0, (size_t) n * K * N * 4, cs);
+        }
         stamp(l, 19);
         const auto& f = lay.fmt[(size_t) l];
         const NativeExpertLayout L = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff, 0.0f, f.up_type);
@@ -233,21 +236,33 @@ bool Verifier::WindowRecorder::post(int64_t l) {
             cudaEventRecord(v_.lz_join_, v_.lz_s_);
             lz_open = true;
         }
-        // the combine polls the peers' rows themselves (with further peers always: the wait counts one done word);
-        // one peer's done word also ends the poll, but with further peers only a release does (word 60).  Without
-        // --wait-stats it also waits for the CPU pool's word itself, with no wait launch before it.
-        const bool dm_tag = v_.dm_->tags || (v_.dm_->tag && (v_.dm_->wstat == nullptr || !v_.dm_->xp.empty()));
-        const volatile uint32_t* tag_done = !dm_tag ? nullptr : v_.dm_->xp.empty() ? v_.dm_->m_w + 16 : v_.dm_->m_w + 60;
-        if (!v_.dm_->tags) {
-            PdlScope pw(false);
-            dec_moe_wait(v_.dm_->plan, v_.dm_->m_w + 16, v_.m_flag_, ring, cs, v_.dm_->wstat, (int) l, true, dm_tag);
-        }   // true: the combine is the wait's programmatic dependent
-        stamp(l, 23);
-        try {
-            dec_moe_combine(v_.parts_, v_.dm_->m_rows, v_.m_ymiss_, v_.dm_->plan, v_.w_, v_.shared_, v_.bo_, N, K, n, nullptr, nullptr,
-                            ring, cs, !v_.dm_->tags, tag_done, v_.dm_->tags ? v_.m_flag_ : nullptr, v_.dm_->cseen,
-                            sh_read ? v_.sh_g_ : nullptr);
-        } catch (const std::exception& e) { err = "verify combine: " + std::string(e.what()); return false; }
+        if (v_.ep_ingraph_ && v_.tp_sync_ != nullptr) {   // ingraph: the owned rows combine locally and the all-reduce sums the halves — no peer wait, no mapped rows (the TP branch's shape)
+            stamp(l, 23);
+            try {
+                {
+                    PdlScope pc(pdl);
+                    native_moe_combine_multi(v_.parts_, v_.w_, v_.shared_, v_.bo_, N, K, n, cs);
+                }
+                PdlScope ptp(pdl);
+                basalt::model::tp_allreduce_f32(v_.bo_, v_.bo_, n * (int) N, *v_.tp_sync_, cs);
+            } catch (const std::exception& e) { err = "verify combine (ep ingraph): " + std::string(e.what()); return false; }
+        } else {
+            // the combine polls the peers' rows themselves (with further peers always: the wait counts one done word);
+            // one peer's done word also ends the poll, but with further peers only a release does (word 60).  Without
+            // --wait-stats it also waits for the CPU pool's word itself, with no wait launch before it.
+            const bool dm_tag = v_.dm_->tags || (v_.dm_->tag && (v_.dm_->wstat == nullptr || !v_.dm_->xp.empty()));
+            const volatile uint32_t* tag_done = !dm_tag ? nullptr : v_.dm_->xp.empty() ? v_.dm_->m_w + 16 : v_.dm_->m_w + 60;
+            if (!v_.dm_->tags) {
+                PdlScope pw(false);
+                dec_moe_wait(v_.dm_->plan, v_.dm_->m_w + 16, v_.m_flag_, ring, cs, v_.dm_->wstat, (int) l, true, dm_tag);
+            }   // true: the combine is the wait's programmatic dependent
+            stamp(l, 23);
+            try {
+                dec_moe_combine(v_.parts_, v_.dm_->m_rows, v_.m_ymiss_, v_.dm_->plan, v_.w_, v_.shared_, v_.bo_, N, K, n, nullptr, nullptr,
+                                ring, cs, !v_.dm_->tags, tag_done, v_.dm_->tags ? v_.m_flag_ : nullptr, v_.dm_->cseen,
+                                sh_read ? v_.sh_g_ : nullptr);
+            } catch (const std::exception& e) { err = "verify combine: " + std::string(e.what()); return false; }
+        }
     } else if (v_.tp_sync_ != nullptr) {
         try {
             {
