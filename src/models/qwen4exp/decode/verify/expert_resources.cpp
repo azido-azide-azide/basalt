@@ -188,7 +188,7 @@ bool Verifier::dm_init(std::string& err) {
             tile_all = dec_moe_peer_tile_ok();
         }
         d->ptile = tile_all;
-        d->pblocks = dec_moe_peer_blocks(d->pq2, d->ptile);
+        d->pblocks = dec_moe_peer_blocks(d->pq2, false, d->ptile);
         if (d->ptile && !mapped((size_t) d->rings * d->xh_stride, (void**) &d->h_xh, (void**) &d->m_xh)) {
             err = "verify: device-planned MoE f16 rows";
             return false;
@@ -234,7 +234,7 @@ bool Verifier::dm_init(std::string& err) {
             }
             {
                 const OnDevice onx(x.dev);
-                x.pblocks = std::max(1, dec_moe_peer_blocks(d->pq2, d->ptile) / sharing(x.dev));
+                x.pblocks = std::max(1, dec_moe_peer_blocks(d->pq2, false, d->ptile) / sharing(x.dev));
                 ok = ok && cudaStreamCreateWithFlags(&x.ps, cudaStreamNonBlocking) == cudaSuccess &&
                      basalt::kernels::dec_moe_table_load(x.ps) &&
                      cudaMalloc((void**) &x.ptab, (size_t) LE * 8) == cudaSuccess &&
@@ -249,6 +249,44 @@ bool Verifier::dm_init(std::string& err) {
             x.shadow.assign((size_t) LE, INT32_MIN);
             if (!ok) { err = "verify: device-planned MoE buffers of a further peer"; return false; }
         }
+    }
+    else if (ep_dev_ >= 0 && !ep_res_.empty() && !ep_ptab_.empty()) {
+        // EP/TP2 doorbell: the peer tier is the other rank's expert shard. No PeerExperts
+        // (device 0 is not a legal tier, the cache belongs to the TP structure): residency and
+        // blob addresses come from set_ep_peer; --dm-peer-blocks sizes the serving kernel.
+        d->pdev = ep_dev_;
+        d->ep_res = ep_res_.data();
+        d->ep_ptab = ep_ptab_.data();
+        std::vector<NativeExpertLayout> ls((size_t) g.n_layers);
+        for (int64_t l = 0; l < g.n_layers; ++l) {
+            const auto& f = lay.fmt[(size_t) l];
+            ls[(size_t) l] = native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff, 0.0f, f.up_type);
+            d->pq2 |= f.gu_type == 42;
+        }
+        bool tile_all = !d->pq2 && dec_moe_peer_tile_ok();
+        for (int64_t l = 0; tile_all && l < g.n_layers; ++l) tile_all = tile_format(l) == 40;
+        d->ptile = tile_all;
+        d->pblocks = ep_blocks_ > 0 ? ep_blocks_ : dec_moe_peer_blocks(d->pq2, gs_nk0_ > 0, d->ptile);
+        if (d->ptile && !mapped((size_t) d->rings * d->xh_stride, (void**) &d->h_xh, (void**) &d->m_xh)) {
+            err = "verify: device-planned MoE f16 rows";
+            return false;
+        }
+        ok = d->pblocks > 0 && cudaStreamCreateWithFlags(&d->ps, cudaStreamNonBlocking) == cudaSuccess &&
+             basalt::kernels::dec_moe_table_load(d->ps) &&
+             cudaMalloc((void**) &d->ptab, (size_t) LE * 8) == cudaSuccess &&
+             cudaMemset(d->ptab, 0, (size_t) LE * 8) == cudaSuccess &&
+             cudaMalloc((void**) &d->lay, ls.size() * sizeof(NativeExpertLayout)) == cudaSuccess &&
+             basalt::core::device_copy(d->lay, ls.data(), ls.size() * sizeof(NativeExpertLayout), cudaMemcpyHostToDevice) == cudaSuccess &&
+             cudaMalloc(&d->pscr, dec_moe_peer_scratch_bytes((int) N, (int) lay.fmt[0].n_ff)) == cudaSuccess &&
+             cudaMemset(d->pscr, 0, dec_moe_peer_scratch_bytes((int) N, (int) lay.fmt[0].n_ff)) == cudaSuccess &&
+             cudaMalloc((void**) &d->parr, 64) == cudaSuccess;
+        d->tag = true;
+        for (size_t i = 0; i < d->rows_words; ++i) ((volatile uint32_t*) d->h_rows)[i] = basalt::kernels::dec_moe_tag_word();
+        if (!ok) { err = "verify: device-planned MoE EP peer buffers"; return false; }
+        d->shadow1.assign((size_t) LE, INT32_MIN);
+        basalt::log::info("basalt verify",
+                          "EP peer tier: the peer card serves the plan (%d blocks, %s)",
+                          d->pblocks, d->ptile ? "16-bit tiles" : "native");
     }
     if (d->pdev >= 0) {
         hs_init();

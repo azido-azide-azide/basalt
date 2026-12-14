@@ -190,6 +190,25 @@ int Engine::init_verify() {
         tp.ver.set_route_tail_skip(o.route.tail_skip);
         tp.ver.set_route_prior(o.route.prior);
         tp.ver.set_tp_rank1(&tp.dec_sync[1], tp.head_w, tp.head_logits, tp.head_r0, tp.head_r1);
+        // EP/TP2 doorbell: both ranks' peer tiers come from the TP structure — residency and blob
+        // addresses — so the plan classifies the peer's experts as peer entries and the peer card
+        // serves them with its persistent window. --dm-peer-blocks sizes that kernel (0: auto).
+        {
+            const size_t le = (size_t) g.n_layers * (size_t) g.n_expert;
+            std::vector<uint64_t> ptab_on_rank1(le, 0), ptab_on_rank0(le, 0);
+            for (size_t i = 0; i < le; ++i) {
+                const int32_t s1 = tp.host_res[i];
+                if (s1 >= 0) ptab_on_rank1[i] = (uint64_t) tp.cache.device_slot(s1);
+                const int32_t s0 = vh.h_res != nullptr ? vh.h_res[i] : -1;
+                if (s0 >= 0)
+                    ptab_on_rank0[i] = (uint64_t) (vh.cache_base +
+                        (vh.slot_off ? (size_t) vh.slot_off[s0] : (size_t) s0 * vh.blob));
+            }
+            const std::vector<int32_t> res0 = vh.h_res != nullptr
+                ? std::vector<int32_t>(vh.h_res, vh.h_res + le) : std::vector<int32_t>{};
+            ver.set_ep_peer(tp.dev, tp.host_res, ptab_on_rank1, o.dm_peer_blocks);
+            tp.ver.set_ep_peer(0, res0, ptab_on_rank0, o.dm_peer_blocks);
+        }
         if (!tp.ver.init(tp.wt, g, tp.ss, vh1, nullptr, basalt::models::qwen4exp::window_rows(o), err)) {
             basalt::log::error("basalt serve", "TP=2 rank 1 verify init: %s", err.c_str());
             return 1;

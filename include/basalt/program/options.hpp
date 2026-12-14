@@ -50,6 +50,7 @@ struct CommonOptions {
     /// Slots of VRAM-resident experts.  **0 = off, and off is the default.**  Switching the cache on moves work off the
     /// CPU pool (the model's hit kernel).
     int expert_cache = model::flag_default::expert_cache;
+    int dm_peer_blocks = model::flag_default::dm_peer_blocks;
     /// Multi-GPU: the VRAM a card after the main one leaves free
     int peer_reserve_mib = model::flag_default::peer_reserve_mib;
     bool no_prompt_skip = false;  ///< --no-prompt-skip: every prompt row through every layer

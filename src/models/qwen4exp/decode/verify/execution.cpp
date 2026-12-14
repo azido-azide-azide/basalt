@@ -79,6 +79,31 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
             if (!tp_peer_->capture(T, err) || !tp_peer_->capture_commit(err)) return false;
         }
         set_head_keep(T <= basalt::model::TpSync::kHeadMaxT ? head_keep() : 0);
+        // B stopgap (12-14): both serving kernels launch FIRST — each on its own idle card — before either
+        // window graph.  The old order served device 1 only after tp_peer_->run_begin had already enqueued
+        // rank-1's graph there: the cooperative launch raced the graph's SM acquisition ("too many blocks in
+        // cooperative launch", intermittent), and a full-card serving kernel launched first on device 0
+        // starved rank-0's graph (deterministic layer-0 hang).  Hoisting puts each cooperative grid on an
+        // idle card; dm-peer-blocks < auto leaves SMs for the graphs.
+        dm_hoisted_ = false;
+        tp_peer_->dm_hoisted_ = false;
+        // Match the device context the old flow had at dm_begin entry: run_begin started under
+        // OnDevice(verifier's own device), so dm_sync ran there before the launch switched to pdev.
+        {
+            const OnDevice on(tp_peer_->device_);
+            if (!tp_peer_->hoist_peer_serving(err)) {
+                tp_peer_->release_gpu_waits(5000);
+                return false;
+            }
+        }
+        {
+            const OnDevice on(device_);
+            if (!hoist_peer_serving(err)) {
+                release_gpu_waits(5000);
+                tp_peer_->release_gpu_waits(5000);
+                return false;
+            }
+        }
         if (!tp_peer_->run_begin(T, tokens, pos0, err)) {
             tp_peer_->release_gpu_waits(5000);
             return false;
@@ -87,6 +112,29 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
             release_gpu_waits(5000);
             tp_peer_->release_gpu_waits(5000);
             return false;
+        }
+        // TP2 doorbell graph: both ranks ring concurrently and each device waits on
+        // its own host plan flags, so the host must serve both rings in ONE
+        // non-blocking loop.  Sequential serving would deadlock: a rank parked on
+        // the TP all-reduce waits for its peer to reach the layer, while the peer's
+        // device spins on a host flag nobody raises.  In AR/zero-doorbell mode
+        // serve_poll returns 1 immediately and this collapses to the old path.
+        {
+            std::string err_tp;
+            for (;;) {
+                const int r0 = serve_poll(pool, user, err);
+                const int r1 = tp_peer_->serve_poll(pool, user, err_tp);
+                if (r0 < 0 || r1 < 0) {
+                    release_gpu_waits(5000);
+                    tp_peer_->release_gpu_waits(5000);
+                    (void) peer_released();
+                    (void) tp_peer_->peer_released();
+                    if (r0 >= 0) err = err_tp;
+                    return false;
+                }
+                if (r0 > 0 && r1 > 0) break;
+                basalt::platform::cpu_relax();
+            }
         }
         if (served) served();
         if (!commit_early(err)) return false;
@@ -175,8 +223,8 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
     const bool tail = tail_on();   // the graph launched below runs the device-planned tail
     gs_split_ = tail && gs_mixl_ != nullptr;
     if (gs_split_ && !gs_live_ && !gs_move(true, err)) return false;
-    if (tail) {   // this window's residency, then the peer window ahead of CUDA0's
-        if (!dm_begin(err, &gm)) return false;
+    if (tail && !dm_hoisted_) {   // this window's residency, then the peer window ahead of CUDA0's
+        if (!dm_begin(err, &gm)) return false;   // dm_hoisted_: run()'s TP2 prepass already launched the peer serving
     }
     ms_host += ms_since(t0);
     if (prof_on_) decode_gaps().verify_end = 0;   // set again only by a collected window
