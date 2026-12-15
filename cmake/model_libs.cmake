@@ -100,8 +100,10 @@ if(BUILD_TESTING)
   target_link_libraries(qwen4exp_peer_deal_test PRIVATE warnings)
   basalt_cpu_test(NAME qwen4exp_peer_deal_test COMMAND qwen4exp_peer_deal_test)
   # A2.5: the EP ingraph tier's pure laws — the ownership split (kinds 4/5), the combine's row-source law,
-  # the init guards and the pool's serve filter (host only)
-  add_executable(qwen4exp_ep_tier_test tests/models/qwen4exp/load/ep_tier_test.cpp)
+  # the init guards and the pool's serve filter, plus the exposed deal-ownership table tied to the REAL
+  # deal (src/model/multi_gpu.cpp: deal_experts_interleaved at the q435 TP2 shape; host only)
+  add_executable(qwen4exp_ep_tier_test tests/models/qwen4exp/load/ep_tier_test.cpp src/model/multi_gpu.cpp
+                 src/model/peer_hooks.cpp src/model/split_hooks.cpp)
   target_include_directories(qwen4exp_ep_tier_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(qwen4exp_ep_tier_test PRIVATE warnings)
   basalt_cpu_test(NAME qwen4exp_ep_tier_test COMMAND qwen4exp_ep_tier_test)
