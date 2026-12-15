@@ -177,6 +177,11 @@ public:
     /// A2.5 — the deal's (l, e)-indexed ownership table (0 this rank, 1 the peer; both ranks get the same).
     /// Before init, with set_ep_tier; dm_init checks it (ep_tier_owned) and uploads a device copy.
     void set_ep_owner(const std::vector<int8_t>& owner) { ep_owner_ = owner; }
+    /// A2.5 — the table as `set_ep_owner` gave it: absolute deal ownership, indexed [layer * n_expert + e]
+    /// (0 rank 0, 1 rank 1), retrievable host-side after init too — plan classification splits the cold
+    /// experts by THIS deal ownership, not by VRAM residency.  The device copy dm_init uploads is the
+    /// rank-relative reading of it (`ep_owner_relative`); the route kernel reads that one.
+    const std::vector<int8_t>& ep_owner() const { return ep_owner_; }
     /// A2.5 — where this rank's pool reads the window's entry kinds from: under TP2 the shared dispatch
     /// reads rank-0's sink, so rank 1 exports its ring's kinds there too (set_ext_kind). Before init.
     void set_ext_kind_target(GpuPlanSink* s) { ext_kind_target_ = s; }
