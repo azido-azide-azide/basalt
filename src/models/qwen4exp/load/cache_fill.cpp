@@ -463,9 +463,11 @@ int cache_fill(Context& context) {
             constexpr int64_t kRank1Slack = 896ll << 20;   // was 640: margin for the prompt chunk buffers + window graph
             size_t pfree = 0, ptotal = 0;
             basalt::core::gpu_mem_info(&pfree, &ptotal);   // the current card is tp.dev (the OnDevice guard above)
-            const int64_t arena1 = o.serve
-                ? (int64_t) basalt::core::Verifier::arena_bytes(tp.wt, g, tp.ss, nullptr,
-                                                               basalt::models::qwen4exp::window_rows(o))
+            const basalt::core::WeightRef* r1_wo = tp.wt.find("output.weight");   // the old 5-arg arena_bytes priced from this; 0: no head, no arena
+            const int64_t arena1 = (o.serve && r1_wo != nullptr)
+                ? (int64_t) basalt::core::Verifier::arena_bytes(
+                      g, nullptr, r1_wo->ne1, tp.ss.k, tp.ss.qsa_states[tp.ss.qsa_primary()].max_cells,
+                      basalt::models::qwen4exp::window_rows(o))
                 : 0;
             int64_t head1 = context.tp1_headroom;
             if (head1 <= 0)   // no auto sizing ran (an explicit --expert-cache): a conservative floor
