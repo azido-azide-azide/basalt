@@ -210,7 +210,6 @@ bool Stage::open(Model& main, int d, int l, const Weights& w, bool split, std::s
     return true;
 }
 
-}  // namespace basalt::dense
 
 TpHand::~TpHand() {
     const core::OnDevice on(peer_dev);
@@ -298,3 +297,5 @@ bool tp_session(Model& m, SessionState& st, std::string& err) {
     const core::OnDevice on(m.tp->peer_dev);
     return init_state(*m.tp->peer, *st.peer, err);
 }
+
+}  // namespace basalt::dense
