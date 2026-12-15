@@ -130,7 +130,13 @@ bool Verifier::dm_sync(std::string& err) {
             return d->shadow1[i] >= 0 ? (unsigned long long) peer_->slot_address(d->shadow1[i]) : 0ull;
         };
         const OnDevice on(d->pdev);
-        if (ch.size() > (size_t) basalt::kernels::kDmTablePutMax * 4) {   // a wholesale change (the first window)
+        // d552c009d left ptab null under the in-graph combine + the RAM tier: the peer-serving
+        // kernel it feeds is dead there (the peer half of every pick is the peer rank's own
+        // combine + the window all-reduce).  Uploading into NULL returned cudaErrorInvalidValue,
+        // which latched in the process and killed the first request at the next check_launch
+        // (the A3 reds: copy_i32*_from_mapped launch: invalid argument).  The res1 upload above
+        // stays: the route kernel classifies the kinds from the peer residency table.
+        if (d->ptab != nullptr && ch.size() > (size_t) basalt::kernels::kDmTablePutMax * 4) {   // wholesale (first window)
             std::vector<unsigned long long> pv;
             unsigned long long* p = pin_ptab1 + a;
             if (!pin) { pv.resize(b - a); p = pv.data(); }
@@ -139,7 +145,7 @@ bool Verifier::dm_sync(std::string& err) {
                 err = "verify: device-planned MoE peer table upload";
                 return false;
             }
-        } else {
+        } else if (d->ptab != nullptr) {
             // the changed entries ride in kernel arguments: the peer window behind them on the stream never waits
             // for the refill copies queued ahead of it on the card's copy engine
             basalt::kernels::DmTablePut tp;
