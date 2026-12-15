@@ -222,6 +222,13 @@ public:
     /// device plan.
     std::string dm_note() const;
 
+    /// DIAGNOSTICS ONLY (kanban t_e18c359b, 12-15): the TP pair's own counters at a verify timeout.
+    /// For every live TP2 rank: its TpSync rank/dev, `my_epoch` + `my_sig` and the head's epoch pair
+    /// (peeked device->host on a throwaway non-blocking stream), its host ring `h_seq_`; plus the pair's
+    /// shared abort/timeout words.  Reads only: no TpSync word, kernel, slot or flag is written.  Empty
+    /// without a TpSync.  Print it in the timeout paths BEFORE release_gpu_waits raises the abort.
+    std::string tp_pair_note() const;
+
     /// raise every flag the window's spin kernels wait on past any ring (UINT32_MAX), so a window the GPU cannot finish
     /// drains instead of staying resident, then wait up to `timeout_ms` for its streams.  For the paths that give up on
     /// the engine (a timed-out window, the serve watchdog): the window then ran on whatever the flags guarded, so this
