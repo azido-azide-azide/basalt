@@ -228,6 +228,10 @@ public:
     /// shared abort/timeout words.  Reads only: no TpSync word, kernel, slot or flag is written.  Empty
     /// without a TpSync.  Print it in the timeout paths BEFORE release_gpu_waits raises the abort.
     std::string tp_pair_note() const;
+    /// DIAGNOSTICS ONLY (t_e18c359b): the same readout from any live pair (static: private access).
+    static std::string tp_pair_note_any();
+    /// DIAGNOSTICS ONLY (t_e18c359b): counts + the note, printed by a member (private access).
+    static void tp_pair_note_diag(std::FILE* f);
 
     /// raise every flag the window's spin kernels wait on past any ring (UINT32_MAX), so a window the GPU cannot finish
     /// drains instead of staying resident, then wait up to `timeout_ms` for its streams.  For the paths that give up on

@@ -33,6 +33,13 @@ void diag_active_verifier(std::FILE* f) {
         return;
     }
     if (const Verifier* v = g_diag_verifier.load()) v->diag(f);
+    // DIAGNOSTICS ONLY (t_e18c359b, site 2): the serve_poll 20 s timeout branch that carries site 1 is
+    // unreachable under the --stall-seconds watchdog (it kills the engine before any rank waits 20 s -
+    // proven 12-15 in both stall8 and stall30 boots: zero 'timed out at layer' lines this era).  This
+    // function is the diag_verify_fn the stall watchdog calls every report, so the SAME readout rides the
+    // path that demonstrably fires.  Print-only through a static member (private access); no state, no
+    // sync, tp_link untouched.
+    Verifier::tp_pair_note_diag(f);   // DIAGNOSTICS ONLY (t_e18c359b): a member (private access) prints all
 }
 // every live verifier (a layer split has one per stage), for the release before the engine ends
 void release_live_verifiers(std::FILE* f) {
@@ -215,6 +222,35 @@ std::string Verifier::tp_pair_note() const {
         s += " | pair abort=" + std::to_string((unsigned) *(const volatile uint32_t*) own->h_abort) +
              " timeout=" + std::to_string((unsigned) *(const volatile uint32_t*) own->h_timeout);
     return s;
+}
+
+// DIAGNOSTICS ONLY (t_e18c359b, site 2): a member walks g_live so the private TpSync/diag state stays
+// private; returns the FIRST live pair's tp_pair_note() (a TP2 pair shares one pair), empty without one.
+std::string Verifier::tp_pair_note_any() {
+    for (std::atomic<Verifier*>& slot : g_live) {
+        const Verifier* v = slot.load();
+        if (v != nullptr && v->tp_sync_ != nullptr) return v->tp_pair_note();
+    }
+    return std::string();
+}
+
+// DIAGNOSTICS ONLY (t_e18c359b): self-reporting variant — counts of live verifiers and how many carry a
+// TpSync, then the pair note if any.  A static MEMBER: tp_sync_ and diag() are private.
+void Verifier::tp_pair_note_diag(std::FILE* f) {
+    int live = 0, sync = 0;
+    const Verifier* any = nullptr;
+    for (std::atomic<Verifier*>& slot : g_live) {
+        const Verifier* v = slot.load();
+        if (v == nullptr) continue;
+        ++live;
+        if (v->tp_sync_ != nullptr) { ++sync; if (any == nullptr) any = v; }
+    }
+    const Verifier* gd = g_diag_verifier.load();
+    const std::string note = any != nullptr ? any->tp_pair_note() : std::string();
+    std::fprintf(f, "  tp pair at stall: live=%d sync=%d gdiag=%d note=%d%s\n", live, sync,
+                 gd == nullptr ? -1 : (gd->tp_sync_ != nullptr ? 1 : 0), (int) note.size(),
+                 note.empty() ? "" : (" | " + note.substr(1)).c_str());
+    std::fflush(f);
 }
 
 // After release_gpu_waits: whether the peer window ended once its doorbell was raised (it waited for CUDA0) or
