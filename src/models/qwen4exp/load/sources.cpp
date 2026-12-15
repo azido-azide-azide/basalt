@@ -1,11 +1,6 @@
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
 
-namespace basalt::core {
-extern void* g_pre_verify_arena[2];
-extern uint64_t g_pre_verify_arena_b[2];
-}
-
 namespace basalt::models::qwen4exp::generate {
 
 int sources(Context& context) {
@@ -87,23 +82,6 @@ int sources(Context& context) {
     context.srcp = &srcp;
     context.pool_store = &pool_store;
     context.auto_resident_bytes = &auto_resident_bytes;
-    // Reserve the verify arena on BOTH cards BEFORE any expert upload, so the upload can't fragment
-    // whichever card the verify/arena lands on (the 154 MiB arena otherwise fails cudaMalloc after the
-    // upload, despite free VRAM).  Verifier::init uses the matching preallocated block when it fits.
-    {
-        const uint64_t va = basalt::core::Verifier::arena_bytes(*context.wt, g, *context.ss, context.native_head, o.spec) + (320ll << 20); // margin: the init's arena (with the loaded native head) can be larger than the load-time count
-        if (va > 0) {
-            for (int card = 0; card <= 1; ++card) {
-                int cur_dev = 0; cudaGetDevice(&cur_dev);
-                if (cudaSetDevice(card) == cudaSuccess) {
-                    void* p = nullptr;
-                    if (cudaMalloc(&p, va) == cudaSuccess) { basalt::core::g_pre_verify_arena[card] = p; basalt::core::g_pre_verify_arena_b[card] = va; }
-                    else cudaGetLastError();
-                    cudaSetDevice(cur_dev);
-                }
-            }
-        }
-    }
     return cache_size(context);
 }
 

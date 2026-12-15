@@ -313,12 +313,6 @@ int Verifier::plan_rows(const ModelGeometry& g, const SessionState& ss, int max_
     return max_t;
 }
 
-// Preallocated verify arena(s), reserved by the load BEFORE the expert upload so the upload can't
-// fragment the card the arena lands on.  The load sets these before filling the cache; Verifier::init
-// uses the one matching its device instead of cudaMalloc'ing after the upload.
-void* g_pre_verify_arena[2] = {nullptr, nullptr};
-uint64_t g_pre_verify_arena_b[2] = {0, 0};
-
 uint64_t Verifier::arena_bytes(const WeightTable& wt, const ModelGeometry& g, const SessionState& ss, const NativeHead* head,
                                int max_t) {
     const WeightRef* wo = wt.find("output.weight");
@@ -440,9 +434,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     // ---- the device arena: the same sequence counted, then carved
     const uint64_t arena_b = carve(nullptr, g, ss, max_t);
     arena_held_ = arena_b;
-    if (device_ < 2 && g_pre_verify_arena[device_] != nullptr && g_pre_verify_arena_b[device_] >= arena_b) {
-        arena_ = g_pre_verify_arena[device_];   // reserved by the load BEFORE the expert upload (no fragmentation)
-    } else if (cudaMalloc(&arena_, arena_b) != cudaSuccess) {
+    if (cudaMalloc(&arena_, arena_b) != cudaSuccess) {
         err = "verify: the device arena (" + std::to_string(arena_b >> 20) + " MiB) does not fit";
         return false;
     }
