@@ -30,6 +30,8 @@ void diag_active_verifier(std::FILE* f) {
     if (live > 1) {   // a layer split's stages (and a pipelined pair's chains): each one's window
         for (auto& slot : g_live)
             if (const Verifier* v = slot.load()) v->diag(f);
+        Verifier::tp_pair_note_diag(f);   // DIAGNOSTICS ONLY (t_e18c359b): the TP pair lives on THIS branch —
+                                          // site-2 v4 sat after this return and could never print for a pair
         return;
     }
     if (const Verifier* v = g_diag_verifier.load()) v->diag(f);
