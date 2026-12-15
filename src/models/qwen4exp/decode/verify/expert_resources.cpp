@@ -315,22 +315,36 @@ bool Verifier::dm_init(std::string& err) {
             err = "verify: device-planned MoE f16 rows";
             return false;
         }
-        ok = d->pblocks > 0 && cudaStreamCreateWithFlags(&d->ps, cudaStreamNonBlocking) == cudaSuccess &&
-             basalt::kernels::dec_moe_table_load(d->ps) &&
-             cudaMalloc((void**) &d->ptab, (size_t) LE * 8) == cudaSuccess &&
-             cudaMemset(d->ptab, 0, (size_t) LE * 8) == cudaSuccess &&
-             cudaMalloc((void**) &d->lay, ls.size() * sizeof(NativeExpertLayout)) == cudaSuccess &&
-             basalt::core::device_copy(d->lay, ls.data(), ls.size() * sizeof(NativeExpertLayout), cudaMemcpyHostToDevice) == cudaSuccess &&
-             cudaMalloc(&d->pscr, dec_moe_peer_scratch_bytes((int) N, (int) lay.fmt[0].n_ff)) == cudaSuccess &&
-             cudaMemset(d->pscr, 0, dec_moe_peer_scratch_bytes((int) N, (int) lay.fmt[0].n_ff)) == cudaSuccess &&
-             cudaMalloc((void**) &d->parr, 64) == cudaSuccess;
-        d->tag = true;
-        for (size_t i = 0; i < d->rows_words; ++i) ((volatile uint32_t*) d->h_rows)[i] = basalt::kernels::dec_moe_tag_word();
-        if (!ok) { err = "verify: device-planned MoE EP peer buffers"; return false; }
-        d->shadow1.assign((size_t) LE, INT32_MIN);
-        basalt::log::info("basalt verify",
-                          "EP peer tier: the peer card serves the plan (%d blocks, %s)",
-                          d->pblocks, d->ptile ? "16-bit tiles" : "native");
+        // A2.5 (ingraph + RAM tier): the peer half of every routed pick is computed by the peer
+        // rank's own combine (its kind-0 parts + its kind-4 pool rows) and summed by the window
+        // all-reduce, so the peer-serving persistent kernel and its buffers are dead here.  Skipping
+        // them returns the VRAM to the verify arena -- the A3 window's load blocker -- and the
+        // peer-serving log lines must stay absent (the window gates on them).
+        const bool peer_serving = !(ep_ingraph_ && ep_tier_);
+        d->ps = nullptr; d->ptab = nullptr; d->lay = nullptr; d->pscr = nullptr; d->parr = nullptr;
+        ok = d->pblocks > 0;
+        if (peer_serving) {
+            ok = ok && cudaStreamCreateWithFlags(&d->ps, cudaStreamNonBlocking) == cudaSuccess &&
+                 basalt::kernels::dec_moe_table_load(d->ps) &&
+                 cudaMalloc((void**) &d->ptab, (size_t) LE * 8) == cudaSuccess &&
+                 cudaMemset(d->ptab, 0, (size_t) LE * 8) == cudaSuccess &&
+                 cudaMalloc((void**) &d->lay, ls.size() * sizeof(NativeExpertLayout)) == cudaSuccess &&
+                 basalt::core::device_copy(d->lay, ls.data(), ls.size() * sizeof(NativeExpertLayout), cudaMemcpyHostToDevice) == cudaSuccess &&
+                 cudaMalloc(&d->pscr, dec_moe_peer_scratch_bytes((int) N, (int) lay.fmt[0].n_ff)) == cudaSuccess &&
+                 cudaMemset(d->pscr, 0, dec_moe_peer_scratch_bytes((int) N, (int) lay.fmt[0].n_ff)) == cudaSuccess &&
+                 cudaMalloc((void**) &d->parr, 64) == cudaSuccess;
+            d->tag = true;
+            for (size_t i = 0; i < d->rows_words; ++i) ((volatile uint32_t*) d->h_rows)[i] = basalt::kernels::dec_moe_tag_word();
+            if (!ok) { err = "verify: device-planned MoE EP peer buffers"; return false; }
+            d->shadow1.assign((size_t) LE, INT32_MIN);
+            basalt::log::info("basalt verify",
+                              "EP peer tier: the peer card serves the plan (%d blocks, %s)",
+                              d->pblocks, d->ptile ? "16-bit tiles" : "native");
+        } else {
+            d->tag = false;
+            basalt::log::info("basalt verify",
+                              "EP ingraph + RAM tier: no peer-serving kernel — the peer half is the peer rank's combine + the window all-reduce");
+        }
     }
     if (d->pdev >= 0) {
         hs_init();
@@ -347,7 +361,7 @@ bool Verifier::dm_init(std::string& err) {
         d->warm = w;
     }
     std::string served;
-    if (d->pdev >= 0) {
+    if (d->pdev >= 0 && !(ep_ingraph_ && ep_tier_)) {
         served = ", the peer card served by a persistent kernel (" + std::to_string(d->pblocks) + " blocks";
         for (const DecMoe::XPeer& x : d->xp) served += ", then " + std::to_string(x.pblocks) + " on CUDA" + std::to_string(x.dev);
         served += ")";
