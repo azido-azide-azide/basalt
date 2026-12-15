@@ -453,29 +453,31 @@ int cache_fill(Context& context) {
             // the peer-card pieces rank 1 loads that rank 0's figure does not price: the GDN/head split rows and the
             // peer-serving overhead.  The cold experts are the tier's.
             //
-            // PLUS a slack margin: under the tier the expert cache is small enough that the prompt path cannot borrow
-            // cache slots ("too few cache slots to borrow") and allocates its OWN chunk buffers on top — and the
-            // mirror of rank 0's reserve does not price those (rank 0's reserve assumes the prompt path lends, and
-            // ranks its own arena/prompt slightly differently).  The 22:51/23:14/23:30 BOOTFAILs all died here: rank
-            // 1's arena (152-170 MiB) did not fit in the mirror headroom after the prompt path's own buffers.  The
-            // prompt path shrinks its chunk to the headroom left, so the requirement is headroom > arena + the
-            // smallest chunk's buffers + slack; this margin leaves that slack on both the tight and the prod-derived
-            // configs.  It costs rank 1 a few dozen experts (the tier serves them cold).
-            constexpr int64_t kRank1Slack = 640ll << 20;
+            // A2.5: rank 1 runs its OWN verify window + arena.  The mirrored rank-0 reserve is priced for a rank that
+            // borrows cache slots for its prompt path, so it does not carry rank 1's separate verify arena —
+            // and under the tier the prompt path cannot borrow slots either, so its own chunk buffers plus the
+            // window graph plus the arena must all fit in what the cache leaves.  Price the arena explicitly here
+            // (the head1<=0 formula's arena term) and keep a margin slack for the prompt path's chunk buffers.
+            constexpr int64_t kRank1Slack = 896ll << 20;   // was 640: margin for the prompt chunk buffers + window graph
             size_t pfree = 0, ptotal = 0;
             basalt::core::gpu_mem_info(&pfree, &ptotal);   // the current card is tp.dev (the OnDevice guard above)
+            const int64_t arena1 = o.serve
+                ? (int64_t) basalt::core::Verifier::arena_bytes(tp.wt, g, tp.ss, nullptr,
+                                                               basalt::models::qwen4exp::window_rows(o))
+                : 0;
             int64_t head1 = context.tp1_headroom;
             if (head1 <= 0)   // no auto sizing ran (an explicit --expert-cache): a conservative floor
-                head1 = ((int64_t) o.vram_reserve_mib << 20) + 48ll * (1 << 20) +
-                        (o.serve ? (int64_t) basalt::core::Verifier::arena_bytes(
-                                        tp.wt, g, tp.ss, nullptr, basalt::models::qwen4exp::window_rows(o))
-                                 : 0);
+                head1 = ((int64_t) o.vram_reserve_mib << 20) + 48ll * (1 << 20) + arena1;
+            else
+                head1 += arena1;   // price rank 1's own verify arena (not in the rank-0 mirror)
             int64_t room1 = (int64_t) pfree - head1 - kRank1Slack - peer_split_bytes(0) -
                             (int64_t) basalt::core::PeerExperts::device_overhead_bytes(g.n_embd, g.n_ff);
             basalt::log::info("basalt generate", "TP=2 tier: rank 1 sizing: %.2f GiB free, headroom %lld MiB "
-                               "(rank 0's reserve) + %lld MiB slack + split + overhead -> cache %lld MiB",
+                               "(rank 0's reserve + %lld MiB verify arena) + %lld MiB slack + split + overhead "
+                               "-> cache %lld MiB",
                               (double) pfree / 1073741824.0, (long long) (head1 >> 20),
-                              (long long) (kRank1Slack >> 20), (long long) (room1 >> 20));
+                              (long long) (arena1 >> 20), (long long) (kRank1Slack >> 20),
+                              (long long) (room1 >> 20));
             int64_t used = 0;
             for (const auto& pr : tp.profile) {
                 const int64_t b = (int64_t) lay.blob_size(pr.first, pr.second);
