@@ -417,8 +417,10 @@ int Verifier::serve_poll(PoolMultiFn pool, void* user, std::string& err) {
             if (now - fl_.wait_t0 > std::chrono::seconds(20)) {
                 // the caller ends the engine; no spin kernel may outlive it
                 const std::string words = dm_note();   // read before the release overwrites them
+                // DIAGNOSTICS ONLY (t_e18c359b): the pair's epoch words, read pre-release too.
+                const std::string ep_note = tp_pair_note();
                 const bool drained = release_gpu_waits(5000);
-                err = "verify: timed out at layer " + std::to_string(l) + words + released_note(drained) + peer_released();
+                err = "verify: timed out at layer " + std::to_string(l) + words + ep_note + released_note(drained) + peer_released();
                 return -1;
             }
             return 0;

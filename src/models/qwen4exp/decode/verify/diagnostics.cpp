@@ -131,6 +131,92 @@ std::string Verifier::dm_note() const {
     return s;
 }
 
+// DIAGNOSTICS ONLY (kanban t_e18c359b, 12-15): a pure readout of the TP pair's own counters at a verify
+// timeout.  NOT a fix and NOT a sync change: nothing here writes a TpSync word, a kernel, a slot or a flag;
+// it observes exactly what tp_allreduce_* leave behind (tp_link.cu untouched).
+namespace {
+// One 8-byte sync word of the pair, host-side: a direct volatile read when the word sits in the mapped
+// host region (the Host link's signals), else a D2H copy on a throwaway NON-BLOCKING stream - the copy
+// engine is independent of a compute grid still spinning in spin_wait_sys, so the readout lands while an
+// all-reduce is parked.  Bounded: no word may stall the timeout path for more than ~750 ms.
+bool tp_word_peek(const basalt::model::TpSync& s, const uint64_t* word, uint64_t& out) {
+    if (word == nullptr) return false;
+    cudaPointerAttributes at{};
+    if (cudaPointerGetAttributes(&at, word) == cudaSuccess && at.type == cudaMemoryTypeHost) {
+        out = *(const volatile uint64_t*) word;   // the mapped region itself: the Host link's sig words
+        return true;
+    }
+    (void) cudaGetLastError();
+    const OnDevice on(s.dev);
+    uint64_t* hbuf = nullptr;
+    if (cudaHostAlloc((void**) &hbuf, sizeof(uint64_t), cudaHostAllocMapped) != cudaSuccess) {
+        (void) cudaGetLastError();
+        return false;
+    }
+    cudaStream_t st = nullptr;
+    cudaEvent_t ev = nullptr;
+    bool ok = false;
+    if (cudaStreamCreateWithFlags(&st, cudaStreamNonBlocking) == cudaSuccess &&
+        cudaEventCreateWithFlags(&ev, cudaEventDisableTiming) == cudaSuccess &&
+        cudaMemcpyAsync(hbuf, word, sizeof(uint64_t), cudaMemcpyDeviceToHost, st) == cudaSuccess &&
+        cudaEventRecord(ev, st) == cudaSuccess) {
+        const Clock::time_point t0 = Clock::now();
+        while (cudaEventQuery(ev) == cudaErrorNotReady) {
+            if (ms_since(t0) > 750.0) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        ok = cudaEventQuery(ev) == cudaSuccess;
+    }
+    if (ok) out = *hbuf;
+    if (ev != nullptr) (void) cudaEventDestroy(ev);
+    if (st != nullptr) (void) cudaStreamDestroy(st);
+    (void) cudaFreeHost(hbuf);
+    (void) cudaGetLastError();
+    return ok;
+}
+std::string tp_w64(const char* name, const basalt::model::TpSync& s, const uint64_t* word) {
+    uint64_t v = 0;
+    return std::string(name) + "=" + (tp_word_peek(s, word, v) ? std::to_string(v) : "?");
+}
+}  // namespace
+
+std::string Verifier::tp_pair_note() const {
+    using basalt::model::TpSync;
+    const TpSync* own = tp_sync_;
+    if (own == nullptr) return "";
+    // Both ranks' verifiers register in g_live (what diag_active_verifier walks).  A member reads any
+    // instance's privates, so the readout works whichever rank timed out (rank 1 carries no tp_peer_).
+    const Verifier* vr[2] = {this, tp_peer_};
+    if (vr[1] == nullptr || vr[1]->tp_sync_ == nullptr || vr[1]->tp_sync_ == own)
+        for (std::atomic<Verifier*>& slot : g_live) {
+            const Verifier* v = slot.load();
+            if (v != nullptr && v != this && v->tp_sync_ != nullptr && v->tp_sync_ != own &&
+                vr[1] == nullptr)
+                vr[1] = v;
+        }
+    std::string s = "; tp pair at timeout: link ";
+    s += basalt::model::tp_link_name(own->link);
+    for (int pass = 0; pass < 2; ++pass) {
+        bool printed = false;
+        for (const Verifier* v : vr) {
+            if (v == nullptr || v->tp_sync_ == nullptr || v->tp_sync_->rank != pass) continue;
+            const TpSync& t = *v->tp_sync_;
+            s += " | rank" + std::to_string(t.rank) + (v == this ? "*" : "") + " dev" + std::to_string(t.dev) +
+                 " " + tp_w64("ep", t, t.my_epoch) + " " + tp_w64("sig", t, t.my_sig) + " " +
+                 tp_w64("head_ep", t, t.head_epoch) + " " + tp_w64("head_sig", t, t.head_sig);
+            s += v->h_seq_ != nullptr
+                     ? " ring=" + std::to_string((unsigned) *(const volatile uint32_t*) v->h_seq_)
+                     : " ring=?";
+            printed = true;
+        }
+        if (!printed) s += " | rank" + std::to_string(pass) + " absent";
+    }
+    if (own->h_abort != nullptr && own->h_timeout != nullptr)
+        s += " | pair abort=" + std::to_string((unsigned) *(const volatile uint32_t*) own->h_abort) +
+             " timeout=" + std::to_string((unsigned) *(const volatile uint32_t*) own->h_timeout);
+    return s;
+}
+
 // After release_gpu_waits: whether the peer window ended once its doorbell was raised (it waited for CUDA0) or
 // still runs (it is stuck inside a ring).
 std::string Verifier::peer_released() {
