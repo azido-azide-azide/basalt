@@ -31,7 +31,8 @@ class PageContract(unittest.TestCase):
 
     def reads(self, var, text=APP_JS):
         # fork: this branch's /metrics adds `p85`, so a field name may hold digits
-        return set(re.findall(rf"\b{var}\.([a-z_][a-z_0-9]*)", text))
+        # (?!\() keeps JS method calls off a same-named local array out of the set
+        return set(re.findall(rf"\b{var}\.([a-z_][a-z_0-9]*)\b(?!\s*\()", text))
 
     def test_the_top_level_fields(self):
         top = self.reads("M") - {"slots", "models", "swap", "startup"}          # /slots, and the router's
