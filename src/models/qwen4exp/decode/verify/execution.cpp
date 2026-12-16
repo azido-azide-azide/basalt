@@ -259,6 +259,15 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
         err = std::string("verify: launch: ") + cudaGetErrorString(le);
         return false;
     }
+    if (tp_rank_ == 0) {
+        static bool once14a = false;
+        if (!once14a) {
+            once14a = true;
+            std::fprintf(stderr, "v14 RUNBEGIN launched T=%d lb=%d ar_on=%d\n", T, lb_,
+                         ar_on() ? 1 : 0);
+            std::fflush(stderr);
+        }
+    }
     lz_pending_ = false;   // the window applies the lazy layers (lazy_on) before their GDN kernels
     // tensor mode raises the zero-doorbell hand-off right after the graph's launch (before any host-side launch
     // such as early_sample / taps_hook_ / post_launch), so a lazy module load in those hooks cannot deadlock behind a
@@ -290,6 +299,19 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
         if (do_ple || ple_dev_ != nullptr) *(volatile uint32_t*) (h_flag_ + 8) = 1;
         *(volatile uint32_t*) h_flag_ = 1;
         fl_.ple_early = true;
+        if (tp_rank_ == 0) {
+            static bool once14b = false;
+            if (!once14b) {
+                once14b = true;
+                std::fprintf(stderr,
+                    "v14 FIXD fired: own=%u/%u peer=%u/%u (flag/+8)\n",
+                    ((volatile uint32_t*) h_flag_)[0], ((volatile uint32_t*) h_flag_)[8],
+                    tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[0] : 0u,
+                    tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[8] : 0u);
+                std::fflush(stderr);
+            }
+        }
+
         if (tp_peer_ != nullptr) {
             if (do_ple)
                 std::memcpy(tp_peer_->h_ple_, h_ple_,
@@ -441,6 +463,21 @@ int Verifier::serve_poll(PoolMultiFn pool, void* user, std::string& err) {
             fl_.wait_t0 = fl_.last_flush = Clock::now();
             fl_.spins = 0;
             progress_at("verify window: waiting for the GPU to reach layer", l);
+            if (tp_rank_ == 0) {
+                static bool once14c = false;
+                if (!once14c) {
+                    once14c = true;
+                    std::fprintf(stderr,
+                        "v14 SERVE k=%lld want=%u seq=%u own=%u/%u/%u peer=%u/%u/%u\n",
+                        (long long) k, want, *seq,
+                        ((volatile uint32_t*) h_flag_)[0], ((volatile uint32_t*) h_flag_)[8],
+                        ((volatile uint32_t*) h_flag_)[12],
+                        tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[0] : 0u,
+                        tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[8] : 0u,
+                        tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[12] : 0u);
+                    std::fflush(stderr);
+                }
+            }
         }
         if (*seq < want) {
             if ((++fl_.spins & 1023u) != 0) return 0;
