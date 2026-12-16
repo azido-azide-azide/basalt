@@ -328,7 +328,12 @@ int dec_moe_peer_blocks(bool q2, bool mix, bool tile) {
     // at pre0s end - so the pair deadlocks at all-zero TpSync words (v10 = FIX-D raised, 108
     // blocks). v9 tried the same reservation WITHOUT the eager k=0 flag raise and starved on the
     // word instead of the slots: both levers are needed together. Leave one slot per SM.
-    return sms * (per > 1 ? per - 1 : 1);
+    // (12-16 v17, t_9850e417) v16 showed the hang survives per=1-less margins: all words
+    // verified 1 (flag/+8/+12 both ranks, post-raise) yet seq=0 and every TpSync word 0.
+    // Drop the grid to one block per SM so the window kernels have maximum free SM
+    // registers/slots - if that alone unlocks it, the 72-block grid was resource-starving
+    // the chain after all (v9's wedge was words AND resources together).
+    return sms * 1;
 }
 
 // B diagnostics (12-14): dump the full launch-time CUDA state when a serving launch is rejected.

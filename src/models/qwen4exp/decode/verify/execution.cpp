@@ -524,7 +524,29 @@ int Verifier::serve_poll(PoolMultiFn pool, void* user, std::string& err) {
             }
         }
         if (*seq < want) {
-            if ((++fl_.spins & 1023u) != 0) return 0;
+            if ((++fl_.spins & 1023u) != 0) {
+                if (tp_rank_ == 0 && (fl_.spins & 8191u) == 0) {
+                    static bool once17 = false;
+                    if (!once17) {
+                        once17 = true;
+                        const cudaError_t q0 = cudaStreamQuery(cs_);
+                        std::fprintf(stderr,
+                            "v17 SPIN k=%lld want=%u seq=%u streamQ=%d ownA=%u ownB=%u "
+                            "ownF=%u/%u/%u peerA=%u peerB=%u peerF=%u/%u/%u\n",
+                            (long long) k, want, *seq, (int) q0,
+                            ((volatile uint32_t*) h_flagA_)[0], ((volatile uint32_t*) h_flagB_)[0],
+                            ((volatile uint32_t*) h_flag_)[0], ((volatile uint32_t*) h_flag_)[8],
+                            ((volatile uint32_t*) h_flag_)[12],
+                            tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flagA_)[0] : 0u,
+                            tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flagB_)[0] : 0u,
+                            tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[0] : 0u,
+                            tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[8] : 0u,
+                            tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[12] : 0u);
+                        std::fflush(stderr);
+                    }
+                }
+                return 0;
+            }
             const auto now = Clock::now();
             if (now - fl_.last_flush > std::chrono::microseconds(2000)) {
                 fl_.last_flush = now;
