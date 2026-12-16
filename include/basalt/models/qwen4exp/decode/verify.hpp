@@ -762,7 +762,7 @@ private:
     /// (tail_on).  refresh_ar() reads the host table before each window; false with `err` when the last commit could
     /// not be settled before the windows change graphs (settle_commit).
     bool ar_off_ = false;
-    bool ar_forced_ = false;   ///< --force-zero-doorbell: all_resident_ whatever the residency table says
+    bool ar_forced_ = false;   ///< --force-zero-doorbell: all_resident_ whatever the table says; ar_plan_intact still refuses a cold plan
     bool ar_on() const { return (all_resident_ && !ar_off_) || (g_ != nullptr && g_->dense()); }   // (a dense model has no experts to plan: its windows ring no layer)
     bool refresh_ar(std::string& err);
     uint32_t* h_plan_err_ = nullptr; uint32_t* m_plan_err_ = nullptr;   // set by resident_plan on a -1 (zero-doorbell graph)

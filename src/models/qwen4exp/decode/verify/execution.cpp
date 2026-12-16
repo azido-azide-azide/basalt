@@ -510,9 +510,14 @@ void Verifier::ar_handoff() {
 }
 
 bool Verifier::ar_plan_intact(std::string& err) {
-    if (!ar_on() || ar_forced_ || h_plan_err_ == nullptr || *(volatile uint32_t*) h_plan_err_ == 0) return true;
+    // --force-zero-doorbell arms this graph over a cold table: the refusal stays armed even under the
+    // force, so a forced window that plans a tier expert 500s with the first-bad-entry words below -
+    // it must never silently decode against VRAM slots that hold some other expert.
+    if (!ar_on() || h_plan_err_ == nullptr || *(volatile uint32_t*) h_plan_err_ == 0) return true;
     *(volatile uint32_t*) h_plan_err_ = 0;   // the table changed under the window
-    err = "verify: the zero-doorbell plan met an expert that is not in VRAM (the residency table changed during the window)";
+    err = std::string("verify: the zero-doorbell plan met an expert that is not in VRAM (") +
+          (ar_forced_ ? "--force-zero-doorbell arms this graph over a cold table"
+                      : "the residency table changed during the window") + ")";
     // diagnostics: which entry the plan rejected, and whether the host mirror and the device table agree
     const uint32_t* e = (const uint32_t*) h_plan_err_;
     {
