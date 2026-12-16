@@ -273,8 +273,14 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
                 (void) peer_released();
                 return false;
             }
-            if (tp_peer_ != nullptr)
+            if (tp_peer_ != nullptr) {
                 std::memcpy(tp_peer_->h_ple_, h_ple_, (size_t) T * (size_t) g.n_embd * sizeof(float));
+                // (12-16, t_9850e417 FIX-C) the rows are in the peer's host slot now: rank 1 never
+                // raises its own +8 (do_ple is rank-0-only), so its graphs' PLE waits used to starve.
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+                basalt::platform::store_fence();
+                *(volatile uint32_t*) (tp_peer_->h_flag_ + 8) = 1;
+            }
             ms_host += ms_since(tp);
         }
         ar_handoff();
@@ -466,8 +472,16 @@ int Verifier::serve_poll(PoolMultiFn pool, void* user, std::string& err) {
                 (void) peer_released();
                 return -1;
             }
+            // (12-16, t_9850e417 FIX-C) doorbell TP2: this single gather feeds BOTH ranks - the
+            // peer's PLE rows go to its host slot and its +8 ('rows ready') rises after the same
+            // store fence that guards *flag = want, so the ordering the PLE wait (record_inputs/
+            // record_layer) needs holds on the peer exactly as it does here.
+            if (tp_peer_ != nullptr)
+                std::memcpy(tp_peer_->h_ple_, h_ple_,
+                            (size_t) T * (size_t) g.n_embd * sizeof(float));
             std::atomic_thread_fence(std::memory_order_seq_cst);
             basalt::platform::store_fence();
+            if (tp_peer_ != nullptr) *(volatile uint32_t*) (tp_peer_->h_flag_ + 8) = 1;
             ms_host += ms_since(tp);
         }
         *flag = want;

@@ -321,7 +321,14 @@ int dec_moe_peer_blocks(bool q2, bool mix, bool tile) {
         return 0;
     }
     if (!coop || per <= 0) return 0;
-    return sms * per;
+    // (12-16, t_9850e417 FIX-A) sms*per fills every concurrent slot on every SM, and this grid
+    // is resident BEFORE the window graphs launch (the pair runs tp_peer_->run_begin first and
+    // dm_begin launches the peer's serving ahead of CUDA0's window). Under the TP2 doorbell
+    // protocol the window's pre0 chain (whose LAST node rings the seq the hosts wait for) then
+    // can never obtain a slot: the pair starves with every TpSync word at zero. Leave one slot
+    // per SM for the chain; at per == 1 the serve block owns the SM outright and sizing has no
+    // lever, so keep it whole.
+    return sms * (per > 1 ? per - 1 : 1);
 }
 
 // B diagnostics (12-14): dump the full launch-time CUDA state when a serving launch is rejected.
