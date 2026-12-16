@@ -321,10 +321,14 @@ int dec_moe_peer_blocks(bool q2, bool mix, bool tile) {
         return 0;
     }
     if (!coop || per <= 0) return 0;
-    // (reverted 12-16 v9, t_9850e417) leaving a slot per SM did not move the all-zero pair
-    // signature: the TP2 doorbell boots never launch this grid at all (the tail/dm_begin
-    // resident server belongs to the ingraph mode), so the starvation could not bind there.
-    return sms * per;
+    // (12-16 v11, t_9850e417) sms*per exhausts the thread slots on every SM when per*kDmThreads
+    // fills 1536 (36 SM x 3 x 256 = 108 blocks here), and the persistent serving grid is resident
+    // BEFORE the window graphs launch - in BOTH ep modes, v10 boot line. A 256-thread block then
+    // fits nowhere: the all-reduce is min(32 SMs,...) blocks x 256 threads and the ring node sits
+    // at pre0s end - so the pair deadlocks at all-zero TpSync words (v10 = FIX-D raised, 108
+    // blocks). v9 tried the same reservation WITHOUT the eager k=0 flag raise and starved on the
+    // word instead of the slots: both levers are needed together. Leave one slot per SM.
+    return sms * (per > 1 ? per - 1 : 1);
 }
 
 // B diagnostics (12-14): dump the full launch-time CUDA state when a serving launch is rejected.
