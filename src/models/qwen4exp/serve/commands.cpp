@@ -29,7 +29,9 @@ std::vector<basalt::model::ModelSession::CardExperts> Engine::cards_experts() {
     std::vector<basalt::model::ModelSession::CardExperts> out{
         {dev, (int64_t) xcache.slots(), (uint64_t) xcache.mapped_bytes(),
          cuda0_fixed_bytes ? (int64_t) cuda0_fixed_bytes : -1}};
-    if (tp.active) out.push_back({tp.dev, (int64_t) tp.cache.slots(), (uint64_t) tp.cache.mapped_bytes(), -1});
+    if (tp.active)
+        out.push_back({tp.dev, (int64_t) tp.cache.slots(), (uint64_t) tp.cache.mapped_bytes(),
+                       tp.fixed_bytes > 0 ? (int64_t) tp.fixed_bytes : (int64_t) -1});
     for (const auto& st : stages)
         out.push_back({st->dev, (int64_t) st->cache.slots(), (uint64_t) st->cache.mapped_bytes(), -1});
     if (peer.valid())

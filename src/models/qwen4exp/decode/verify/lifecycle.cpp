@@ -334,6 +334,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
                     const NativeHead* head, int max_t, std::string& err) {
     g_diag_verifier.store(this);
     diag_verify_fn().store(&diag_active_verifier);
+    verify_detail::tp_peek_prime();   // t_e18c359b: the stall readout's peek resources, built while CUDA is healthy
     for (auto& slot : g_live) {
         Verifier* none = nullptr;
         if (slot.load() == this || slot.compare_exchange_strong(none, this)) break;

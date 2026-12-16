@@ -264,6 +264,7 @@ int weights(Context& context) {
                 basalt::log::error("basalt generate", "TP=2 rank 1 weight arena: %s", err.empty() ? "cudaMalloc failed" : err.c_str());
                 return 1;
             }
+            tp.fixed_bytes += pool_bytes;   // rank 1's weight arena (its wt lives in it): counted for cards=
             if (basalt::core::hc_fp8_loaded() &&
                 !basalt::core::hc_fp8_place(tp.wt, 0, g.n_layers, nullptr, *context.reads, err)) {
                 basalt::log::error("basalt generate", "TP=2 rank 1 hc_fp8: %s", err.c_str());
@@ -300,6 +301,7 @@ int weights(Context& context) {
                 basalt::log::error("basalt generate", "TP=2 rank 1 dense_i8: no room for %.0f MiB", (double) bytes / 1048576.0);
                 return 1;
             }
+            tp.fixed_bytes += bytes;   // rank 1's TP-sharded dense_i8 block (0 on native-fallback packs)
         }
         if (bytes > 0) {
             if (!dense_i8.place_tp2_pair(*context.model_file, wt, (uint8_t*) block0, i8_q8_1_0,

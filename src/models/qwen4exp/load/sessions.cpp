@@ -786,6 +786,7 @@ int sessions(Context& context) {
                                    (double) slice_bytes / 1048576.0);
                 return 1;
             }
+            tp.fixed_bytes += slice_bytes;   // rank 1's LM-head share: counted for cards=
             const int file = context.reads->file(hr.path);
             const uint64_t codes_bytes = (uint64_t) tp.head_r1 * (uint64_t) g.n_embd;
             basalt::core::LoadItem c;

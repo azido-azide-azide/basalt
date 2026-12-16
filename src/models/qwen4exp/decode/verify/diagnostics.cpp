@@ -21,9 +21,26 @@
 namespace basalt::core {
 using namespace verify_detail;
 
+struct TpPeek {
+    cudaStream_t st = nullptr;
+    cudaEvent_t ev = nullptr;
+    uint64_t* hbuf = nullptr;
+    bool ready = false;
+};
+static TpPeek g_tp_peek;   // (12-16) the stall-path peek's pre-built resources
+
 namespace verify_detail {
 std::atomic<Verifier*> g_live[kLiveMax];
 std::atomic<const Verifier*> g_diag_verifier{nullptr};
+void tp_peek_prime() {
+    if (g_tp_peek.ready) return;
+    if (cudaHostAlloc((void**) &g_tp_peek.hbuf, sizeof(uint64_t),
+                      cudaHostAllocMapped | cudaHostAllocPortable) == cudaSuccess &&
+        cudaStreamCreateWithFlags(&g_tp_peek.st, cudaStreamNonBlocking) == cudaSuccess &&
+        cudaEventCreateWithFlags(&g_tp_peek.ev, cudaEventDisableTiming) == cudaSuccess)
+        g_tp_peek.ready = true;
+    (void) cudaGetLastError();
+}
 void diag_active_verifier(std::FILE* f) {
     int live = 0;
     for (auto& slot : g_live) live += slot.load() != nullptr ? 1 : 0;
@@ -144,10 +161,16 @@ std::string Verifier::dm_note() const {
 // timeout.  NOT a fix and NOT a sync change: nothing here writes a TpSync word, a kernel, a slot or a flag;
 // it observes exactly what tp_allreduce_* leave behind (tp_link.cu untouched).
 namespace {
+// t_e18c359b (12-16): the peek's stream, event and pinned word are built ONCE by tp_peek_prime() at
+// Verifier::init.  The hang path must never allocate, register, or destroy: both 12-16 arms' stall reports
+// died exactly where the readout line should print - the throwaway cudaHostAlloc (global driver memory
+// lock) and the implicit-sync cudaStreamDestroy/cudaFreeHost deadlock under a pair wedge, which killed the
+// report mid-way, skipped end_engine, and left the wedged pair spinning until the harness killed it.
 // One 8-byte sync word of the pair, host-side: a direct volatile read when the word sits in the mapped
-// host region (the Host link's signals), else a D2H copy on a throwaway NON-BLOCKING stream - the copy
+// host region (the Host link's signals), else a D2H copy on the PRIME-BUILT NON-BLOCKING stream - the copy
 // engine is independent of a compute grid still spinning in spin_wait_sys, so the readout lands while an
-// all-reduce is parked.  Bounded: no word may stall the timeout path for more than ~750 ms.
+// all-reduce is parked.  Bounded: no word may stall the timeout path for more than ~750 ms; no allocation
+// and no destroy, ever - a timed-out copy stays pending on the stream and the next word reports "?".
 bool tp_word_peek(const basalt::model::TpSync& s, const uint64_t* word, uint64_t& out) {
     if (word == nullptr) return false;
     cudaPointerAttributes at{};
@@ -156,30 +179,21 @@ bool tp_word_peek(const basalt::model::TpSync& s, const uint64_t* word, uint64_t
         return true;
     }
     (void) cudaGetLastError();
+    if (!basalt::core::g_tp_peek.ready) return false;   // never allocate here: a "?" is a valid answer
     const OnDevice on(s.dev);
-    uint64_t* hbuf = nullptr;
-    if (cudaHostAlloc((void**) &hbuf, sizeof(uint64_t), cudaHostAllocMapped) != cudaSuccess) {
+    if (cudaMemcpyAsync(basalt::core::g_tp_peek.hbuf, word, sizeof(uint64_t), cudaMemcpyDeviceToHost,
+                        basalt::core::g_tp_peek.st) != cudaSuccess ||
+        cudaEventRecord(basalt::core::g_tp_peek.ev, basalt::core::g_tp_peek.st) != cudaSuccess) {
         (void) cudaGetLastError();
         return false;
     }
-    cudaStream_t st = nullptr;
-    cudaEvent_t ev = nullptr;
-    bool ok = false;
-    if (cudaStreamCreateWithFlags(&st, cudaStreamNonBlocking) == cudaSuccess &&
-        cudaEventCreateWithFlags(&ev, cudaEventDisableTiming) == cudaSuccess &&
-        cudaMemcpyAsync(hbuf, word, sizeof(uint64_t), cudaMemcpyDeviceToHost, st) == cudaSuccess &&
-        cudaEventRecord(ev, st) == cudaSuccess) {
-        const Clock::time_point t0 = Clock::now();
-        while (cudaEventQuery(ev) == cudaErrorNotReady) {
-            if (ms_since(t0) > 750.0) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        ok = cudaEventQuery(ev) == cudaSuccess;
+    const Clock::time_point t0 = Clock::now();
+    while (cudaEventQuery(basalt::core::g_tp_peek.ev) == cudaErrorNotReady) {
+        if (ms_since(t0) > 750.0) { (void) cudaGetLastError(); return false; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    if (ok) out = *hbuf;
-    if (ev != nullptr) (void) cudaEventDestroy(ev);
-    if (st != nullptr) (void) cudaStreamDestroy(st);
-    (void) cudaFreeHost(hbuf);
+    const bool ok = cudaEventQuery(basalt::core::g_tp_peek.ev) == cudaSuccess;
+    if (ok) out = *basalt::core::g_tp_peek.hbuf;
     (void) cudaGetLastError();
     return ok;
 }
@@ -248,10 +262,13 @@ void Verifier::tp_pair_note_diag(std::FILE* f) {
         if (v->tp_sync_ != nullptr) { ++sync; if (any == nullptr) any = v; }
     }
     const Verifier* gd = g_diag_verifier.load();
+    // (12-16) counts print BEFORE the peeking, flushed: the old single fprintf came only after
+    // tp_pair_note(), so a stuck peek silently erased the whole line
+    std::fprintf(f, "  tp pair at stall: live=%d sync=%d gdiag=%d", live, sync,
+                 gd == nullptr ? -1 : (gd->tp_sync_ != nullptr ? 1 : 0));
+    std::fflush(f);
     const std::string note = any != nullptr ? any->tp_pair_note() : std::string();
-    std::fprintf(f, "  tp pair at stall: live=%d sync=%d gdiag=%d note=%d%s\n", live, sync,
-                 gd == nullptr ? -1 : (gd->tp_sync_ != nullptr ? 1 : 0), (int) note.size(),
-                 note.empty() ? "" : (" | " + note.substr(1)).c_str());
+    std::fprintf(f, " note=%d%s\n", (int) note.size(), note.empty() ? "" : (" | " + note.substr(1)).c_str());
     std::fflush(f);
 }
 
