@@ -316,14 +316,14 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
             if (!once14b) {
                 once14b = true;
                 std::fprintf(stderr,
-                    "v15 FIXD: own=%u/%u peer=%u/%u ptr_own=%p ptr_peer=%p "
-                    "do_ple=%d ple_on=%d ple_dev=%d\n",
+                    "v16 FIXD: own=%u/%u/%u peer=%u/%u/%u ptr_peer=%p do_ple=%d\n",
                     ((volatile uint32_t*) h_flag_)[0], ((volatile uint32_t*) h_flag_)[8],
+                    ((volatile uint32_t*) h_flag_)[12],
                     tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[0] : 0u,
                     tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[8] : 0u,
-                    (void*) h_flag_,
+                    tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[12] : 0u,
                     tp_peer_ != nullptr ? (void*) tp_peer_->h_flag_ : nullptr,
-                    do_ple ? 1 : 0, ple_on ? 1 : 0, ple_dev_ != nullptr ? 1 : 0);
+                    do_ple ? 1 : 0);
                 std::fflush(stderr);
             }
         }
@@ -336,6 +336,34 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
             basalt::platform::store_fence();
             if (do_ple || ple_dev_ != nullptr) *(volatile uint32_t*) (tp_peer_->h_flag_ + 8) = 1;
             *(volatile uint32_t*) tp_peer_->h_flag_ = 1;
+        }
+        // (12-16 v16, t_9850e417) the STAGE word: v14's SERVE print showed +12=0 on BOTH
+        // ranks while flag/+8 were 1/1. In single-pass the only raiser is record.cpp:52
+        // signal_flag(next_) and next_ is null in the TP2 pair (the peer is not in the
+        // chain) - so stage k+1's wait spins, the ring never fires, seq stays 0. The rows
+        // are staged (do_ple gathered them), so the raise is data-correct; raise it now
+        // beside flag/+8 for both ranks. Print AFTER this block so the dump reflects the
+        // post-raise state (v14/v15 printed before the peer raise - misreading of that
+        // ordering, not a lost write).
+        if (do_ple || ple_dev_ != nullptr) {
+            *(volatile uint32_t*) (h_flag_ + 12) = 1;
+            if (tp_peer_ != nullptr) *(volatile uint32_t*) (tp_peer_->h_flag_ + 12) = 1;
+        }
+        if (tp_rank_ == 0) {
+            static bool once16c = false;
+            if (!once16c) {
+                once16c = true;
+                std::fprintf(stderr,
+                    "v16 FIXD post-raise: own=%u/%u/%u peer=%u/%u/%u ptr_peer=%p do_ple=%d\n",
+                    ((volatile uint32_t*) h_flag_)[0], ((volatile uint32_t*) h_flag_)[8],
+                    ((volatile uint32_t*) h_flag_)[12],
+                    tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[0] : 0u,
+                    tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[8] : 0u,
+                    tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[12] : 0u,
+                    tp_peer_ != nullptr ? (void*) tp_peer_->h_flag_ : nullptr,
+                    do_ple ? 1 : 0);
+                std::fflush(stderr);
+            }
         }
     }
     if (tp_sync_ != nullptr && ar_on() && tp_rank_ != 1) {
