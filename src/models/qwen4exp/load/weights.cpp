@@ -274,10 +274,16 @@ int weights(Context& context) {
                 basalt::log::error("basalt generate", "TP=2 rank 1 native dense: %s", err.c_str());
                 return 1;
             }
+            tp.fixed_bytes += tp.dense.weight_bytes();   // the slab is off-wt (load binds nothing): additive, not swept
             if (!basalt::core::Verifier::prepare_hc8(tp.wt, g, *context.reads, err)) {
                 basalt::log::error("basalt generate", "TP=2 rank 1 hc8: %s", err.c_str());
                 return 1;
             }
+            tp.fixed_bytes += basalt::core::Verifier::hc8_plan_bytes(   // rank 1's own 8-bit/FP8 hc copies
+                [&](const std::string& n) {
+                    return basalt::core::hc_fp8_loaded() ? n.rfind("blk.", 0) != 0 || std::atoll(n.c_str() + 4) < i8_hi
+                                                           : index_names.count(n) > 0;
+                }, g);
             if (cudaStreamCreateWithFlags(&tp.stream, cudaStreamNonBlocking) != cudaSuccess) {
                 basalt::log::error("basalt generate", "TP=2 rank 1 stream creation failed");
                 return 1;
@@ -300,8 +306,7 @@ int weights(Context& context) {
                 cudaMalloc(&tp.i8_q8_1, basalt::kernels::native_q8_1_bytes(8192)) != cudaSuccess) {
                 basalt::log::error("basalt generate", "TP=2 rank 1 dense_i8: no room for %.0f MiB", (double) bytes / 1048576.0);
                 return 1;
-            }
-            tp.fixed_bytes += bytes;   // rank 1's TP-sharded dense_i8 block (0 on native-fallback packs)
+            }   // (12-16) the i8 += moved to the after-hook sweep: place_tp2_pair binds it into tp.wt (set_i8/set_native)
         }
         if (bytes > 0) {
             if (!dense_i8.place_tp2_pair(*context.model_file, wt, (uint8_t*) block0, i8_q8_1_0,
@@ -327,11 +332,21 @@ int weights(Context& context) {
         // Switch geometry to sharded per-rank TP=2 dimensions
         g = tp2_geometry(tp.g_full);
         // Once the dense arenas land in place_start, D2D-slice the small GDN arena weights on both ranks and verify shapes
-        context.after->push_back([&wt, &tp, &g](std::string& e) {
+        context.after->push_back([&wt, &tp, &g, pool_bytes](std::string& e) {
             if (!tp2_shard_arena_weights(wt, tp.g_full, 0, 0, tp.shard_buf0, e)) return false;
             if (!tp2_shard_arena_weights(tp.wt, tp.g_full, 1, tp.dev, tp.shard_buf1, e)) return false;
             if (!basalt::core::check_all(wt, g, e)) { e = "TP=2 rank 0 shape check: " + e; return false; }
             if (!basalt::core::check_all(tp.wt, g, e)) { e = "TP=2 rank 1 shape check: " + e; return false; }
+            // (12-16) cards= rank-1 fixed-bytes sweep, once every deferred shard landed: every wt-bound tensor
+            // now living outside the arena (native shard halves, D2D-sliced GDN arena weights, the bound i8
+            // blocks). The arena itself is counted as pool_bytes; PLE stays out of every bucket, like the main
+            // card's formula.
+            for (const auto& kv : tp.wt.all()) {
+                const void* p = kv.second.data;
+                if (p == nullptr || kv.first.find("ple") != std::string::npos) continue;
+                if (p >= (const void*) tp.arena && p < (const void*) ((const char*) tp.arena + pool_bytes)) continue;
+                tp.fixed_bytes += kv.second.bytes;
+            }
             return true;
         });
         if (dense_i8.empty())

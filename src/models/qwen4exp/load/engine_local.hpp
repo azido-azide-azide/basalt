@@ -214,8 +214,9 @@ struct PromptStage {
 struct TpPeer {
     bool active = false;
     int dev = 1;
-    uint64_t fixed_bytes = 0;                              ///< rank 1's counted fixed-weight cudaMalloc bytes (weight
-                                                           ///  arena, dense_i8 shard, LM-head slice) for cards=' weights
+    uint64_t fixed_bytes = 0;                              ///< rank 1's counted fixed-weight device bytes: arena, head
+                                                           ///  slice, dense slab, hc8 plan, + off-arena wt tensors
+                                                           ///  (i8 blocks, shard halves) swept in the after-hook
     basalt::core::ModelGeometry g_full;                  ///< unsharded model geometry (captured before tp2_geometry)
     basalt::core::WeightTable wt;
     void* arena = nullptr;
