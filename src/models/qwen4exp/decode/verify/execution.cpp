@@ -251,6 +251,18 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
         return false;
     }
     const cudaError_t le = cudaGraphLaunch(ar_off_ ? exec_nr_[T] : exec_[T], cs_);
+    if (tp_rank_ == 1) {
+        static bool once15 = false;
+        if (!once15) {
+            once15 = true;
+            std::fprintf(stderr, "v15 RANK1 launched: ptr_flag=%p own=%u/%u/%u lb=%d T=%d\n",
+                         (void*) h_flag_,
+                         h_flag_ != nullptr ? ((volatile uint32_t*) h_flag_)[0] : 0u,
+                         h_flag_ != nullptr ? ((volatile uint32_t*) h_flag_)[8] : 0u,
+                         h_flag_ != nullptr ? ((volatile uint32_t*) h_flag_)[12] : 0u, lb_, T);
+            std::fflush(stderr);
+        }
+    }
     in_place_run_ = T == 1 ? (ar_off_ ? 1 : 0) : -1;
     if (next_ == nullptr) dev.record(DecodeEvents::kVerifyPost, cs_);
     ms_launch += ms_since(tl);
@@ -304,10 +316,14 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
             if (!once14b) {
                 once14b = true;
                 std::fprintf(stderr,
-                    "v14 FIXD fired: own=%u/%u peer=%u/%u (flag/+8)\n",
+                    "v15 FIXD: own=%u/%u peer=%u/%u ptr_own=%p ptr_peer=%p "
+                    "do_ple=%d ple_on=%d ple_dev=%d\n",
                     ((volatile uint32_t*) h_flag_)[0], ((volatile uint32_t*) h_flag_)[8],
                     tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[0] : 0u,
-                    tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[8] : 0u);
+                    tp_peer_ != nullptr ? ((volatile uint32_t*) tp_peer_->h_flag_)[8] : 0u,
+                    (void*) h_flag_,
+                    tp_peer_ != nullptr ? (void*) tp_peer_->h_flag_ : nullptr,
+                    do_ple ? 1 : 0, ple_on ? 1 : 0, ple_dev_ != nullptr ? 1 : 0);
                 std::fflush(stderr);
             }
         }
