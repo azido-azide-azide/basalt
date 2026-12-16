@@ -235,6 +235,39 @@ bool Verifier::run_slot_segs_one(const int* rows, const int* lens, int S, const 
         }
         ar_handoff();
         tp_peer_->ar_handoff();
+        // (12-16 v12, t_9850e417) the batch mirror of run_begin's eager stage hand-off: the
+        // zero-doorbell pair's next-stage windows wait on +12 ('this stage's PLE rows are in
+        // h_ple_') - recorded in the window's last segment (record_inputs.cpp:28), reset each
+        // window by stage_batch (:165-167), and raised nowhere on this path: the +12 raiser
+        // lives in serve_poll's per-k loop, which the single-pass run_begin walks but the batch
+        // graph never does. ar_handoff raised only flag/+8 on both ranks; +12 stayed zero and
+        // the ring node at the window's end never ran - all-zero TpSync words in v2-v11
+        // (stage 1 never rung: ring stayed 0, the 'dead ring 2' note corrected). Rows staged
+        // for both ranks just above; +12 joins them. Printed once per process per rank so a
+        // non-firing block can never masquerade as a tested fix again.
+        if (tp_rank_ != 1) {   // rank 0 stages both cards here (the memcpy above and in stage_batch)
+            static bool once12 = false;
+            if (!ar_on() &&
+                ((volatile uint32_t*) h_flag_)[12] == 0u) {
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+                basalt::platform::store_fence();
+                *(volatile uint32_t*) (h_flag_ + 12) = 1;
+                *(volatile uint32_t*) (tp_peer_->h_flag_ + 12) = 1;
+                if (!once12) {
+                    once12 = true;
+                    std::fprintf(stderr,
+                                 "basalt verify: tp2 doorbell batch hand-off: flag=%u +8=%u "
+                                 "+12=%u (own) | flag=%u +8=%u +12=%u (peer)\n",
+                                 ((volatile uint32_t*) h_flag_)[0],
+                                 ((volatile uint32_t*) h_flag_)[8],
+                                 ((volatile uint32_t*) h_flag_)[12],
+                                 ((volatile uint32_t*) tp_peer_->h_flag_)[0],
+                                 ((volatile uint32_t*) tp_peer_->h_flag_)[8],
+                                 ((volatile uint32_t*) tp_peer_->h_flag_)[12]);
+                    std::fflush(stderr);
+                }
+            }
+        }
         if (!sample_rows(R, err, false)) return false;
         if (taps_hook_) {
             const std::function<void()> f = std::move(taps_hook_);
