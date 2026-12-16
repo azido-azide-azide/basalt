@@ -264,6 +264,42 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
     // such as early_sample / taps_hook_ / post_launch), so a lazy module load in those hooks cannot deadlock behind a
     // rank spinning on m_flag_
     if (tp_sync_ != nullptr) (void) cudaStreamQuery(cs_);
+    // (12-16, t_9850e417 FIX-D) the doorbell pair's k=0 hand-off, raised eagerly after BOTH
+    // graphs launched - the pattern the block below documents for the zero-doorbell mode, applied
+    // to the doorbell. Stage 1 records its PLE wait on +8 (record_layer.cpp:75, lb_==1; the
+    // record_inputs side-stream) and, under dm, m_flag_ >= 2 (:77), while every raise of those
+    // words sat behind a device-progress gate (rank 0's gather at serve_poll k=0 behind ring 1,
+    // rank 1's behind its dead ring 2, do_ple rank-0-gated) - the pair starved with all-zero
+    // TpSync counters in every arm (v2-v9). Safety: stage 0 records no m_flag_ wait in doorbell
+    // mode (ar_on()/dm false there), pool waits are >= 2 and stay behind serve_poll's per-layer
+    // ring gates, and +8 rises only where its wait was recorded WITH the rows staged (this host
+    // gather, or the device-PLE path that records no +8 wait).
+    if (tp_sync_ != nullptr && !ar_on() && lb_ == 0) {
+        if (do_ple) {
+            const Clock::time_point tp = Clock::now();
+            if (!ss.ple.table->gather_batch(ple_rows, (size_t) T, h_ple_, err)) {
+                release_gpu_waits(5000);
+                if (tp_peer_ != nullptr) tp_peer_->release_gpu_waits(5000);
+                (void) peer_released();
+                return false;
+            }
+            ms_host += ms_since(tp);
+        }
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        basalt::platform::store_fence();
+        if (do_ple || ple_dev_ != nullptr) *(volatile uint32_t*) (h_flag_ + 8) = 1;
+        *(volatile uint32_t*) h_flag_ = 1;
+        fl_.ple_early = true;
+        if (tp_peer_ != nullptr) {
+            if (do_ple)
+                std::memcpy(tp_peer_->h_ple_, h_ple_,
+                            (size_t) T * (size_t) g.n_embd * sizeof(float));
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+            basalt::platform::store_fence();
+            if (do_ple || ple_dev_ != nullptr) *(volatile uint32_t*) (tp_peer_->h_flag_ + 8) = 1;
+            *(volatile uint32_t*) tp_peer_->h_flag_ = 1;
+        }
+    }
     if (tp_sync_ != nullptr && ar_on() && tp_rank_ != 1) {
         if (do_ple) {
             const Clock::time_point tp = Clock::now();
