@@ -17,8 +17,10 @@
 // kill/restart wave took the v17 window harness down mid-trap (12-16 incident). kind: 10 peer_done, 11 host_flag,
 // 12 mix done, 13 mix combine done, 14 peer mseq, 15 peer seq.
 #include "basalt/kernels/wait_abort.hpp"
-__device__ unsigned long long kDmHandoffBoundNs = 5000000000ull;   // 5 s < the engine stall watchdog (8 s);
-                                                                   // diagnostic override: basalt_dm_set_handoff_bound_s()
+#ifndef BASALT_DM_BOUND_S
+#define BASALT_DM_BOUND_S 5
+#endif
+constexpr unsigned long long kDmHandoffBoundNs = (unsigned long long)BASALT_DM_BOUND_S * 1000000000ull;   // default 5 s < the 8 s watchdog; diagnostic builds pass -DBASALT_DM_BOUND_S=180
 
 __device__ __forceinline__ unsigned long long dm_hs_now() {
     unsigned long long t;

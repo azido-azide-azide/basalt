@@ -525,7 +525,7 @@ int Verifier::serve_poll(PoolMultiFn pool, void* user, std::string& err) {
         }
         if (*seq < want) {
             if ((++fl_.spins & 1023u) != 0) {
-                if (tp_rank_ == 0 && (fl_.spins & 8191u) == 0) {
+                if (tp_rank_ == 0 && (fl_.spins == 64 || (fl_.spins % 10000u == 0 && (fl_.spins & 8191u) != 0))) {
                     static double t17last = -1e9;
                     const double t17now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
                     if (t17now - t17last > 1.0) {
