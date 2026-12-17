@@ -175,7 +175,8 @@ __global__ void __launch_bounds__(kDmThreads) dm_route_kernel(DmRouteArgs a) {
 }
 
 __global__ void dm_wait_kernel(const DmPlan* plan, const volatile uint32_t* peer_done, const volatile uint32_t* host_flag,
-                               uint32_t ring, unsigned long long* stats, int layer, int trigger) {
+                               uint32_t ring, unsigned long long* stats, int layer, int trigger,
+                               unsigned long long* gabort) {
     if ((trigger & 1) != 0) pdl_trigger();
     if (stats != nullptr) {
         stats[1] = dm_clock();
@@ -184,8 +185,14 @@ __global__ void dm_wait_kernel(const DmPlan* plan, const volatile uint32_t* peer
         dm_stat_record(stats, plan, layer);
         return;
     }
-    if (plan->counts[2] > 0 && (trigger & 2) == 0) while (*peer_done < ring) spin_pause();
-    if (plan->counts[3] > 0) while (*host_flag < ring) spin_pause();
+    if (plan->counts[2] > 0 && (trigger & 2) == 0) {
+        const unsigned long long t0 = dm_hs_now();
+        while (*peer_done < ring) { spin_pause(); if (dm_handoff_expired(peer_done, ring, t0, gabort, 10u)) break; }
+    }
+    if (plan->counts[3] > 0) {
+        const unsigned long long t0 = dm_hs_now();
+        while (*host_flag < ring) { spin_pause(); if (dm_handoff_expired(host_flag, ring, t0, gabort, 11u)) break; }
+    }
     __threadfence_system();
     pdl_wait();   // started during the down kernel: its rows are complete once this returns
 }

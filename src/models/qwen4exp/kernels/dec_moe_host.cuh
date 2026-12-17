@@ -103,7 +103,7 @@ void dec_moe_glue(const NativeExpertLayout& L, const DmGlueArgs& a_in, void* scr
 void dec_moe_wait(const DmPlan* plan, const volatile uint32_t* peer_done_m, const volatile uint32_t* host_flag_m,
                   uint32_t ring, void* stream, unsigned long long* stats, int layer, bool trigger, bool skip_peer) {
     launch_pdl(dm_wait_kernel, dim3(1), dim3(1), 0, (cudaStream_t) stream, plan, peer_done_m, host_flag_m, ring, stats, layer,
-               (trigger ? 1 : 0) | (skip_peer ? 2 : 0));
+               (trigger ? 1 : 0) | (skip_peer ? 2 : 0), basalt::kernels::wait_abort_device_word());
     check("dec_moe_wait");
 }
 
@@ -119,8 +119,9 @@ __global__ void dm_mix_publish_kernel(const uint4* __restrict__ xq, int n16, con
     }
 }
 
-__global__ void dm_mix_wait_kernel(const volatile uint32_t* done_m, uint32_t ring) {
-    while (*done_m < ring) spin_pause();
+__global__ void dm_mix_wait_kernel(const volatile uint32_t* done_m, uint32_t ring, unsigned long long* gabort) {
+    const unsigned long long t0 = dm_hs_now();
+    while (*done_m < ring) { spin_pause(); if (dm_handoff_expired(done_m, ring, t0, gabort, 12u)) break; }
     __threadfence_system();
 }
 
@@ -134,9 +135,12 @@ void dec_moe_mix_publish(const void* xq, const float* x, int n_tok, int n_embd, 
     check("dec_moe_mix_publish");
 }
 
-__global__ void dm_mix_combine_kernel(const volatile uint32_t* done_m, uint32_t ring, const float* part_m, float* out, int count) {
-    if (threadIdx.x == 0)
-        while (*done_m < ring) spin_pause();
+__global__ void dm_mix_combine_kernel(const volatile uint32_t* done_m, uint32_t ring, const float* part_m, float* out, int count,
+                                      unsigned long long* gabort) {
+    if (threadIdx.x == 0) {
+        const unsigned long long t0 = dm_hs_now();
+        while (*done_m < ring) { spin_pause(); if (dm_handoff_expired(done_m, ring, t0, gabort, 13u)) break; }
+    }
     __syncthreads();
     __threadfence_system();
     for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < count; i += gridDim.x * blockDim.x) out[i] += __ldcv(part_m + i);
@@ -144,12 +148,13 @@ __global__ void dm_mix_combine_kernel(const volatile uint32_t* done_m, uint32_t 
 
 void dec_moe_mix_combine(const volatile uint32_t* done_m, uint32_t ring, const float* part_m, float* out, int count,
                          void* stream) {
-    dm_mix_combine_kernel<<<(count + 255) / 256, 256, 0, (cudaStream_t) stream>>>(done_m, ring, part_m, out, count);
+    dm_mix_combine_kernel<<<(count + 255) / 256, 256, 0, (cudaStream_t) stream>>>(done_m, ring, part_m, out, count,
+                                                                                  basalt::kernels::wait_abort_device_word());
     check("dec_moe_mix_combine");
 }
 
 void dec_moe_mix_wait(const volatile uint32_t* done_m, uint32_t ring, void* stream) {
-    dm_mix_wait_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(done_m, ring);
+    dm_mix_wait_kernel<<<1, 1, 0, (cudaStream_t) stream>>>(done_m, ring, basalt::kernels::wait_abort_device_word());
     check("dec_moe_mix_wait");
 }
 
@@ -359,6 +364,7 @@ static void dec_moe_launch_dump(const void* fn, int blocks, size_t smem, int dev
 bool dec_moe_peer_launch(const DmPeerArgs& a, int blocks, void* stream, bool q2, bool tile) {
     DmPeerArgs args = a;
     args.gu2 = 1;
+    if (args.gabort == nullptr) args.gabort = basalt::kernels::wait_abort_device_word();   // v18 identity
     void* params[] = {&args};
     const void* fn = dm_peer_fn(q2, a.mixl != nullptr, tile);
     const size_t smem = tile ? (size_t) dm_peer_tile_smem() : 0;

@@ -69,8 +69,16 @@ __global__ void __launch_bounds__(kDmThreads, TILE ? 2 : 4) dm_peer_kernel(DmPee
             if (blockIdx.x == 0) {
                 if (tid == 0) {
                     uint32_t v = 0xffffffffu;
-                    if (*(volatile unsigned int*) abort == 0u)
-                        while (((v = *a.mseq_m) & 0xffffu) < ring) spin_pause();
+                    if (*(volatile unsigned int*) abort == 0u) {
+                        const unsigned long long t0 = dm_hs_now();
+                        while (((v = *a.mseq_m) & 0xffffu) < ring) {
+                            spin_pause();
+                            if (dm_handoff_expired(a.mseq_m, ring, t0, a.gabort, 14u)) {
+                                dm_abort(w, &sm, 1u, 1u, -1, v & 0xffffu, ring);
+                                break;
+                            }
+                        }
+                    }
                     __threadfence_system();
                     s_seq = v;
                     if (warm && s > 0)   // the warm-up stops
@@ -145,8 +153,16 @@ __global__ void __launch_bounds__(kDmThreads, TILE ? 2 : 4) dm_peer_kernel(DmPee
         if (blockIdx.x == 0) {
             if (tid == 0) {
                 uint32_t v = 0xffffffffu;   // an aborted window stops here
-                if (*(volatile unsigned int*) abort == 0u)
-                    while (((v = *a.seq_m) & 0xffffu) < ring) spin_pause();
+                if (*(volatile unsigned int*) abort == 0u) {
+                    const unsigned long long t0 = dm_hs_now();
+                    while (((v = *a.seq_m) & 0xffffu) < ring) {
+                        spin_pause();
+                        if (dm_handoff_expired(a.seq_m, ring, t0, a.gabort, 15u)) {
+                            dm_abort(w, &sm, 1u, 1u, -1, v & 0xffffu, ring);
+                            break;
+                        }
+                    }
+                }
                 __threadfence_system();
                 s_seq = v;
                 if (warm && s > 0)   // the warm-up stops

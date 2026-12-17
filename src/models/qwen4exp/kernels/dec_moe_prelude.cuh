@@ -9,3 +9,24 @@
 #include "../../../kernels/cuda/gdn_window.cu"   // the peer mixer item's recurrence (device code only)
 #undef FZ_DEV_ONLY
 #include "dec_moe.cuh"   // DEC_MOE: the decode MoE tail's device code, on the shared row dots
+
+// v18 (12-16): bound + identity for the DOORBELL handshake waits (dec_moe_kernels's dm_wait_kernel peer_done/host_flag,
+// dec_moe_host's dm_mix_wait/dm_mix_combine, dec_moe_peer's mseq/seq doorbells). A wait past kDmHandoffBoundNs
+// records wait_abort_code_of(kWaitDoorbell, kind, ring, block) into the global word (wait_abort.hpp) and falls
+// through: the window ends with a NAMED waiter (window_intact) instead of burning the 8 s stall watchdog whose
+// kill/restart wave took the v17 window harness down mid-trap (12-16 incident). kind: 10 peer_done, 11 host_flag,
+// 12 mix done, 13 mix combine done, 14 peer mseq, 15 peer seq.
+#include "basalt/kernels/wait_abort.hpp"
+constexpr unsigned long long kDmHandoffBoundNs = 5000000000ull;   // 5 s < the engine stall watchdog (8 s)
+__device__ __forceinline__ unsigned long long dm_hs_now() {
+    unsigned long long t;
+    asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
+    return t;
+}
+__device__ __forceinline__ bool dm_handoff_expired(const volatile uint32_t* word, uint32_t ring,
+                                                   unsigned long long t0, unsigned long long* gabort, unsigned kind) {
+    const unsigned long long el = dm_hs_now() - t0;
+    return el > basalt::kernels::kWaitPollNs &&
+           basalt::kernels::wait_give_up(gabort, el, kDmHandoffBoundNs,
+                                         basalt::kernels::wait_abort_code_of(basalt::kernels::kWaitDoorbell, kind, ring, blockIdx.x));
+}

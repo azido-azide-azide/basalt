@@ -174,6 +174,9 @@ struct DmPeerArgs {
     const float* mx_m = nullptr;                 ///< mapped: ring s's fp32 rows, as many per ring as xq_stride holds q8_1 rows
     const DmMixLayer* mixl = nullptr;            ///< peer device: [steps] (the layer's slice; rec.x is the rows' copy)
     float* part_m = nullptr;                     ///< mapped: the out projection's partial, token t at t * n_embd
+    /// v18 (12-16): the global wait_abort word (set by dec_moe_peer_launch when the fill left it null): a
+    /// doorbell seq/mseq wait past kDmHandoffBoundNs names itself there before the stall watchdog fires.
+    unsigned long long* gabort = nullptr;
 };
 /// CUDA0: the mixer doorbell of `ring` (DmPeerArgs::mix): n_tok q8_1 rows of n_embd from xq to xq_m, then seq_m.
 /// `work`: the peer computes its heads (bit 30).
