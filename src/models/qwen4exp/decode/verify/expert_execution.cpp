@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "common.hpp"
 #include "expert_plan.hpp"
 #include "basalt/models/qwen4exp/decode/verify.hpp"
@@ -10,6 +11,7 @@
 #include "basalt/models/qwen4exp/kernels/dec_moe.hpp"
 #include <atomic>
 #include <string>
+extern "C" void basalt_dm_set_handoff_bound_s(int seconds);
 
 namespace basalt::core {
 using namespace verify_detail;
@@ -19,6 +21,8 @@ bool Verifier::dm_begin(std::string& err, DecodeGaps* gm) {
     if (!dm_sync(err)) return false;
     decode_events().stamp(4);
     if (gm) gm->mark(13);
+    if (const char* bnd = std::getenv("BASALT_DM_BOUND_S"))
+        basalt_dm_set_handoff_bound_s(atoi(bnd));
     *(volatile uint32_t*) (dm_->h_w + 0) = 0;
     *(volatile uint32_t*) (dm_->h_w + 16) = 0;
     *(volatile uint32_t*) (dm_->h_w + 32) = 0;

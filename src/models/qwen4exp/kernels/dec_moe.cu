@@ -7,3 +7,9 @@
 #include "dec_moe_vram.hpp"
 #include "dec_moe_kernels.cuh"   // route, stage, wait and the tests
 #include "dec_moe_host.cuh"   // the launchers
+
+#include <cstdlib>
+extern "C" void basalt_dm_set_handoff_bound_s(int seconds) {
+    const unsigned long long ns = (unsigned long long)seconds * 1000000000ull;
+    cudaMemcpyToSymbol(kDmHandoffBoundNs, &ns, sizeof(ns));
+}
