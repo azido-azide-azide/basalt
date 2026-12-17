@@ -233,6 +233,14 @@ void layernorm_rows(const float* x, const float* w, const float* b, int n_tokens
     if (!stream) cudaStreamSynchronize(nullptr);
 }
 
+void layernorm_rows(const float* x, const float* w, const float* b, int n_tokens, int n, float eps, float* out,
+                    void* stream) {
+    check_geometry(n);
+    if (n_tokens <= 0) return;
+    layernorm_rows_kernel<<<n_tokens, kThreads, 0, (cudaStream_t) stream>>>(x, w, b, n, eps, out);
+    if (!stream) cudaStreamSynchronize(nullptr);
+}
+
 void layernorm_affine_rows(const float* x, const float* w, const float* b, int n_tokens, int n, float eps, float* out,
                            void* stream) {
     if (n <= 0 || n > 4096) throw std::invalid_argument("layernorm: unsupported width");
