@@ -145,6 +145,14 @@ The final `active workers` line names the chosen count. If the pool shuts down e
 gives the batch count reached. Qwen4's `pool_workers` in the startup information counts created
 threads and stays the same when the comparison parks some of them.
 
+### CPU expert pool measurements
+
+On a hybrid CPU, look in the engine log for `expert pool: comparing`. The comparison counts
+CPU decode batches that have work. A generated token can account for several batches or none.
+The final `active workers` line names the chosen count. If the pool shuts down early, the log
+gives the batch count reached. Qwen4's `pool_workers` in the startup information counts created
+threads and stays the same when the comparison parks some of them.
+
 ## Quality suite, KLD gate and bench
 
 <!-- flag rows: bench engine -->
