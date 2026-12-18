@@ -52,6 +52,7 @@ struct Options : CommonOptions {
     uint64_t resident_headroom = 8ull << 30;
     bool resident_soft = false;
     bool resident_cpu_explicit = false;   // --resident-cpu-experts given by itself (not only implied)
+    int load_threads = model::flag_default::load_threads;   // --load-threads: pack reader threads into the arena
     int peer_adapt_swaps = model::flag_default::peer_adapt_swaps;
     /// The peer's experts are held only on the peer, not also in the RAM complement (needs --resident-experts).
     bool peer_exclusive = false;

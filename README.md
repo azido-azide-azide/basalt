@@ -1,10 +1,5 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/basalt-lockup-dark.png"><img src="assets/basalt-lockup-light.png" alt="Basalt" width="480"></picture></p>
 
-<<<<<<< HEAD
-Basalt is a local inference engine for large language models: **Qwen3.8-Flash-Next**, **DeepSeek-V4.1-Flash**, **Qwen3.8-27B**, **Qwen4-35B-A3B**, **Qwen3.6-35B-A3B**, **Hy4-flash**, **Inkling 2 Mini**, **ERNIE-5.5-Flash**, **Gemma 4**, **GLM-5.3-Flash** and **Mistral 5 Nano**. It runs
-||||||| parent of effc455dd (docs: a notice at the top of the README naming what this fork changes)
-Basalt is a local inference engine for large language models: **Qwen3.8-Flash-Next**, **DeepSeek-V4.1-Flash**, **Qwen3.8-27B**, **Qwen4-35B-A3B**, **Qwen3.6-35B-A3B**, **Hy4-flash**, **Inkling 2 Mini**, **ERNIE-5.5-Flash**, **Gemma 4** and **GLM-5.3-Flash**. It runs
-=======
 ## This fork
 
 Upstream, plus the changes one deployment runs on top of it:
@@ -41,27 +36,8 @@ Upstream, plus the changes one deployment runs on top of it:
 
 Nothing else is changed.
 
-Synced to upstream `main` at `aa60f1de8` (2026-12-11) — v0.7.3 plus the post-release stream: a peer card holds copies of the main card's
-experts on Flash-Next and Qwen4-35B-A3B, a layer split runs two chains of batch windows, Qwen4 decodes with
-16-bit activations on every card and its NVFP4 K/V rides the tensor cores, STQ packs (experts.layout v8) reach
-12 and 16 GB cards, short prompts fold into batched decode windows, parked conversations stay page-locked while
-they stay parked, config files take line comments and `--health-loading` answers 503 while a model loads. Since
-then: the int8 head's verify pass re-rounds its W8A8 plane before an exact re-read (the constrained-output
-engine exit), the INT8 KV group's scales stay finite against poisoning, Qwen4-35B-A3B's default VRAM reserve
-is 544 MiB, a router lane's experts sort once per window, and the Ernie55 streaming parser stall and the
-monitor stream's chunk buffering are fixed. The
-web console became a single-page shell — top bar, Share card, Chat drawer with Salty, an animated expert map,
-es/ru/zh locales — and this fork's dashboard (the bar splits, the P85, the lifetime level counts, the request-id
-chips, the split panel, the slot hover) was re-homed onto it at this sync; the monitor page went with the shell.
-`basalt-probe` is removed: what it suggested the engine now picks itself or `basalt-bench` measures. This fork's
-vision arena re-price retired with the elastic-KV give-back it guarded: the continuous-batching rebuild
-(`QfnEngine`) no longer has that path. The BF16 PLE rows this fork pioneered shipped upstream in 0.3.1
-([#185](https://github.com/jesdga95/basalt/pull/185)), and this rig's community runs now live upstream in
-`docs/community/benchmarks.json`, so neither is carried here any more.
-
-
-Basalt is a local inference engine for large language models: **Qwen3.8-Flash-Next**, **DeepSeek-V4.1-Flash**, **Qwen3.8-27B**, **Qwen4-35B-A3B**, **Qwen3.6-35B-A3B**, **Hy4-flash**, **Inkling 2 Mini**, **ERNIE-5.5-Flash**, **Gemma 4** and **GLM-5.3-Flash**. It runs
->>>>>>> effc455dd (docs: a notice at the top of the README naming what this fork changes)
+Synced to upstream `main` at `72a72749b` (2026-12-18) — **v0.9.0** plus the 26 commits after it (Mistral 5 Nano support: the `mistral5` model path, decode-window prompt chunking, the v0.9.0 docs/CI batch): packs can come in parts (format v3) and DeepSeek-V4.1's native packs run their MXFP8 and BF16 matrices on the tensor cores; `--kv-pool full|N` holds a KV floor and `--gpu-plan` answers a dry run's memory section before a start; `basalt serve` can keep several models loaded, answers its own OpenAPI document and serves the page on a port of its own; every flag now lives once in `data/flags.toml` and the generated files come from it; the CUDA runtime links statically and cuBLAS loads on first use; a settings-refused start exits 78 unretried; `/v1/cache/clear` and the capacity and refusal series on `/metrics` arrived. This fork's dashboard (the bar splits, the P85, the lifetime level counts, the request-id chips, the split panel, the slot hover, the PCIe strip, the CUDA bar labels) rides upstream's single-page shell and was re-homed onto it at this sync: the fork's `serve/web/` is a closed set carried verbatim, so upstream's own console evolution (the kit/panes split, the new locales, the Salty rework) does not apply to it. `--load-threads` is re-carried as a table entry with its arena-read thread count wired through the new loader, `vision-threads` caps the CPU vision sidecar's workers, and the fork's engine additions (the page-locked expert complement's `on_range` pinner, the slot-hold exception for a full resend's `m == size`) land at the rewritten sites. `basalt-probe` is removed upstream. This fork's vision arena re-price retired with the elastic-KV give-back it guarded: the continuous-batching rebuild (`QfnEngine`) no longer has that path. The BF16 PLE rows this fork pioneered shipped upstream in 0.3.1 ([#185](https://github.com/jesdga95/basalt/pull/185)), and this rig's community runs now live upstream in `docs/community/benchmarks.json`, so neither is carried here any more.
+Basalt is a local inference engine for large language models: **Qwen3.8-Flash-Next**, **DeepSeek-V4.1-Flash**, **Qwen3.8-27B**, **Qwen4-35B-A3B**, **Qwen3.6-35B-A3B**, **Hy4-flash**, **Inkling 2 Mini**, **ERNIE-5.5-Flash**, **Gemma 4**, **GLM-5.3-Flash** and **Mistral 5 Nano**. It runs
 on an NVIDIA Blackwell GPU (sm_120) on Linux and Windows x64, and on the integrated Blackwell of the DGX Spark and the RTX Spark
 (Arm64, sm_121), with what does not fit in VRAM
 (the experts of a mixture-of-experts model) in system RAM, and optionally on more GPUs. The server speaks the OpenAI and Anthropic APIs. Website: [basaltllm.com](https://basaltllm.com).
