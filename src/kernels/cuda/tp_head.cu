@@ -2,6 +2,7 @@
 // rank 1 pushes its vocab slice's logits - or the sampler's top-k order keys - to rank 0, which merges and samples.
 // The epoch/signal protocol is the all-reduce's (tp_sync.cuh); the head keeps its own epoch pair so a head push and
 // an all-reduce never wait on each other's flags.
+#include <cstdlib>
 #include "basalt/model/tp_link.hpp"
 
 #include "basalt/kernels/pdl.hpp"
@@ -72,6 +73,8 @@ __global__ void __launch_bounds__(kHeadBlk)
 head_push_kernel(const float* __restrict__ local_y, float* __restrict__ peer_dst,
                  uint64_t* __restrict__ peer_topk_base, const int32_t* __restrict__ keep_d, int r0, int r1_vec,
                  int ld_vec, uint64_t* head_epoch, uint64_t* peer_head_sig, uint32_t* head_arrive) {
+    if (blockIdx.x == 0 && threadIdx.x == 0)
+        printf("v79 PUSH-RAN grid={%d,%d}\n", (int) gridDim.x, (int) gridDim.y);
     using Sort1 = cub::BlockMergeSort<uint64_t, kHeadBlk, 1>;
     using Sort2 = cub::BlockMergeSort<uint64_t, kHeadBlk, 2>;
     __shared__ uint64_t s_ep;
@@ -232,6 +235,8 @@ head_finish_kernel(float* __restrict__ head_logits, int32_t* __restrict__ m_out,
                    uint32_t* __restrict__ head_row_arr, const int32_t* __restrict__ keep_d, int r0, int n_vocab,
                    uint64_t* head_epoch, const uint64_t* head_sig, uint32_t* head_arrive,
                    const uint32_t* abort_f, uint32_t* timeout_f) {
+    if (blockIdx.x == 0 && blockIdx.y == 0 && threadIdx.x == 0)
+        printf("v79 FINISH-RAN grid={%d,%d} keep=%d\n", (int) gridDim.x, (int) gridDim.y, *keep_d);
     __shared__ uint64_t s_ep;
     __shared__ int s_keep;
     __shared__ int s_last_row;
