@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "common.hpp"
 #include "expert_plan.hpp"
 #include "diagnostics.hpp"
@@ -28,6 +29,31 @@
 #include <string>
 
 namespace basalt::core {
+
+// v73 DIAG (t_9850e417): env-gated top-5 dump of one head-logits row beside its picked token.
+static void v73_dump(const char* tag, const float* logits_row, int n_vocab, int32_t picked) {
+    static const bool on = std::getenv("BASALT_V73_DUMP") != nullptr;
+    static int left = 80;
+    if (!on || left <= 0) return;
+    std::vector<float> v((size_t) n_vocab);
+    if (cudaMemcpy(v.data(), logits_row, (size_t) n_vocab * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess) {
+        cudaGetLastError();
+        return;
+    }
+    int top[5] = {0, 0, 0, 0, 0};
+    int nt = 0;
+    for (int i = 0; i < n_vocab; ++i) {
+        int j = nt < 5 ? nt++ : 4;
+        while (j > 0 && v[top[j - 1]] < v[i]) { top[j] = top[j - 1]; --j; }
+        top[j] = i;
+    }
+    std::fprintf(stderr, "v73 %s pick=%d top:", tag, picked);
+    for (int i = 0; i < nt; ++i) std::fprintf(stderr, " %d(%.2f)", top[i], v[top[i]]);
+    std::fprintf(stderr, "\n");
+    std::fflush(stderr);
+    --left;
+}
+
 using namespace verify_detail;
 
 uint64_t Verifier::batch_graph_charge() const {
@@ -297,6 +323,8 @@ bool Verifier::run_slot_segs_one(const int* rows, const int* lens, int S, const 
         ++windows;
         ++tp_peer_->windows;
         for (int t = 0; t < R; ++t) out[t] = ((volatile int32_t*) h_out_)[t];
+        for (int t = 0; t < R && t < 2; ++t)
+            v73_dump("batch-tp2", head_logits_ + (size_t) t * (size_t) n_vocab_, (int) n_vocab_, out[t]);
         if (phase_.enabled) phase_.observe(reinterpret_cast<const int32_t*>(out), R);
         progress_at("decode");
         progress_beat();
@@ -417,6 +445,8 @@ bool Verifier::run_slot_segs_one(const int* rows, const int* lens, int S, const 
     ++windows;
     if (le_ >= g.n_layers) {
         for (int t = 0; t < R; ++t) out[t] = ((volatile int32_t*) h_out_)[t];
+        for (int t = 0; t < R && t < 2; ++t)
+            v73_dump("batch", head_logits_ + (size_t) t * (size_t) n_vocab_, (int) n_vocab_, out[t]);
         if (phase_.enabled) phase_.observe(reinterpret_cast<const int32_t*>(out), R);
         progress_at("decode");
         progress_beat();
