@@ -377,6 +377,28 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
         pair[r].peer_head_sig = pair[1 - r].head_sig;
         if (head) pair[r].peer_head_topk = pair[0].my_head_topk;   // rank 0 reads its own inbox; rank 1 pushes into it
     }
+    {   // v82 DIAG: memory-identity self-test. Seed small magics into the two head words from the
+        // HOST, read back from the HOST; the window-time PUBLISH/FINISH readbacks then show whether
+        // the kernels see the host's writes and whether a kernel store replaces the magic for good.
+        const uint64_t mag0 = 100ull, mag1 = 200ull;
+        for (int r = 0; r < 2; ++r) {
+            if (pair[r].dev < 0) continue;
+            const core::OnDevice on(pair[r].dev);
+            const uint64_t m = r == 0 ? mag0 : mag1;
+            uint64_t bs = 0xffffull, be = 0xffffull, ws = 0, we = 0;
+            (void) cudaMemcpy(pair[r].head_sig, &m, sizeof(m), cudaMemcpyHostToDevice);
+            (void) cudaMemcpy(pair[r].head_epoch, &m, sizeof(m), cudaMemcpyHostToDevice);
+            (void) cudaMemcpy(&bs, pair[r].head_sig, sizeof(bs), cudaMemcpyDeviceToHost);
+            (void) cudaMemcpy(&be, pair[r].head_epoch, sizeof(be), cudaMemcpyDeviceToHost);
+            (void) cudaMemcpy(&ws, pair[r].head_sig, sizeof(ws), cudaMemcpyDeviceToHost);   // second read
+            (void) cudaMemcpy(&we, pair[r].head_epoch, sizeof(we), cudaMemcpyDeviceToHost);
+            std::fprintf(stderr, "v82 SELFTEST rank=%d sig(wrote=%llu read=%llu,%llu) epoch(wrote=%llu read=%llu,%llu) sp=%p ep=%p\n",
+                         r, (unsigned long long) m, (unsigned long long) bs, (unsigned long long) ws,
+                         (unsigned long long) m, (unsigned long long) be, (unsigned long long) we,
+                         (void*) pair[r].head_sig, (void*) pair[r].head_epoch);
+            std::fflush(stderr);
+        }
+    }
     return true;
 }
 
