@@ -23,6 +23,23 @@ constexpr int kHeadBlk = 256;   // the head grids' block size; kHeadSub warps wo
 // The last block of a push grid publishes the epoch: every block's thread 0 adds itself to head_arrive, and the
 // gridDim-th one resets the counter, bumps head_epoch and releases the peer's head signal.
 __device__ uint64_t v85_epoch;   // v85 DIAG: same role, module memory (atomic-proven path)
+__device__ __forceinline__ uint64_t v99_wait_sig_obs(const uint64_t* sig, uint64_t ep, const uint32_t* abort_f,
+                                                     uint32_t* timeout_f) {
+    // v99: the consumer must index the producer's slots by the PRODUCER's epoch: when some windows run pushes
+    // without paired finishes the two ranks' epoch counters diverge; the published sig is ground truth.
+    const uint64_t t0 = clock64();
+    uint32_t spins = 0;
+    for (;;) {
+        const uint64_t sv = ld_cg_u64(sig);
+        if (sv >= ep) return sv;
+        if ((++spins & 1023u) == 0u &&
+            (*reinterpret_cast<const volatile uint32_t*>(abort_f) != 0u || (clock64() - t0) > kTimeoutCycles)) {
+            give_up(abort_f, timeout_f);
+            return sv;
+        }
+    }
+}
+
 __device__ __forceinline__ void v97_wait_tags(const uint64_t* tags, int t, uint64_t ep,
                                               const uint32_t* abort_f, uint32_t* timeout_f,
                                               const uint64_t* sig) {
@@ -362,49 +379,29 @@ head_finish_kernel(float* __restrict__ head_logits, int32_t* __restrict__ m_out,
         }
         __syncthreads();
         if (s_last_row) {
+            __shared__ uint64_t s_obs99;
             if (tid == 0) {
                 head_row_arr[t] = 0u;
-                spin_wait_sys(head_sig, ep, abort_f, timeout_f);   // v98: legacy gate for the merge path (tags only guard the pick)
+                s_obs99 = v99_wait_sig_obs(head_sig, ep, abort_f, timeout_f);   // v99b: producer's epoch = truth
             }
             __syncthreads();
-            if (warp == 0) {
-                uint64_t k = 0ull;
-                if (tid == 0) v97_wait_tags(v97_tags, t, ep, abort_f, timeout_f, head_sig);   // v98
-                __syncwarp();
-                if (lane < TpSync::kHeadSub) {
-                    k = ld_cg_u64(head_r0_arg + (size_t) t * TpSync::kHeadSub + lane);
-                } else if (lane < 2 * TpSync::kHeadSub) {
-                    k = ld_cg_u64(my_topk_slot + (size_t) t * TpSync::kHeadSub + (lane - TpSync::kHeadSub));
-                }
-                k = warp_max_u64(k);
-                if (lane == 0) m_out[t] = (k != 0ull) ? tp_head_key_id(k) : 0;
-            }
-        }
-    } else if (keep > 1 && keep <= TpSync::kHeadMaxK) {
-        // top-k: the peer's candidates become exact where they land; the rest of the peer's columns stay -inf so
-        // the sampler reads rank 0's exact part plus the peer's top-k.
-        const int v_lo = (int) (((int64_t) sub * r1_vec) / TpSync::kHeadSub);
-        const int v_hi = (int) (((int64_t) (sub + 1) * r1_vec) / TpSync::kHeadSub);
-        float4* dst = reinterpret_cast<float4*>(row + r0);
-        const float4 ninf = make_float4(-INFINITY, -INFINITY, -INFINITY, -INFINITY);
-        for (int i = v_lo + tid; i < v_hi; i += kHeadBlk) dst[i] = ninf;
-        __syncthreads();
-        if (tid == 0) {
-            __threadfence();
-            s_last_row = (atomicAdd(&head_row_arr[t], 1u) + 1u == (uint32_t) TpSync::kHeadSub) ? 1 : 0;
-        }
-        __syncthreads();
-        if (s_last_row) {
-            if (tid == 0) {
-                head_row_arr[t] = 0u;
-                spin_wait_sys(head_sig, ep, abort_f, timeout_f);
+            const uint64_t obs99 = s_obs99;
+            const uint64_t* slot99 = my_topk_base + (size_t) (obs99 & (TpSync::kSlots - 1)) * kSlotStride;
+            if (tid == 0) {   // tags of the OBSERVED slot must all have reached obs99
+                const uint64_t tt0 = clock64(); uint32_t sp2 = 0;
+                for (;;) { bool rdy = true;
+                    for (int sq = 0; sq < TpSync::kHeadSub; ++sq)
+                        if (ld_cg_u64(slot99 + kSlotElems + (size_t) t * TpSync::kHeadSub + sq) < obs99) { rdy = false; break; }
+                    if (rdy) break;
+                    if ((++sp2 & 1023u) == 0u && (*reinterpret_cast<const volatile uint32_t*>(abort_f) != 0u ||
+                        (clock64() - tt0) > kTimeoutCycles)) { give_up(abort_f, timeout_f); break; } }
             }
             __syncthreads();
             const int total = TpSync::kHeadSub * keep;
             for (int i = tid; i < total; i += kHeadBlk) {
                 const int s = i / keep;
                 const int j = i - s * keep;
-                const uint64_t k = ld_cg_u64(my_topk_slot + ((size_t) t * TpSync::kHeadSub + s) * TpSync::kHeadMaxK + j);
+                const uint64_t k = ld_cg_u64(slot99 + ((size_t) t * TpSync::kHeadSub + s) * TpSync::kHeadMaxK + j);
                 if (k != 0ull) row[tp_head_key_id(k)] = tp_head_key_val(k);
             }
         }
