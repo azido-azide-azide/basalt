@@ -1231,7 +1231,7 @@ function labelledBar(parts, T, px) {
     segs.splice(bad, 1);
     place();
   }
-  const title = c => esc(BTI18N.t('hardware.segmentTitle', { name: c[3] || c[0], gib: gib(c[2]) }));
+  const title = c => esc(BTI18N.t('hardware.segmentTitle', { name: c[4] || c[3] || c[0], gib: gib(c[2]) }));
   return `<div class="lbar"><div class="sbar">${all.map(c => `<i style="width:${c.w.toFixed(2)}%;background:${c[1]}" title="${title(c)}"></i>`).join("")}</div>`
     + `<div class="lb">${segs.map(c => `<span style="${c.tail ? "right:0" : `left:${c.pos.toFixed(2)}%`}" title="${title(c)}"><em>${esc(c.name)}</em><b>${gib(c[2])}</b></span>`).join("")}</div></div>`;
 }
@@ -1240,12 +1240,12 @@ function labelledBar(parts, T, px) {
 const VP = w => [["experts", BTI18N.t('hardware.expertsShort'), "var(--t-vram)", BTI18N.t('hardware.experts')],
                  ["kv", "KV", "var(--t-peer)", BTI18N.t('hardware.kvCache')]]
   .concat(w ? [["weights", BTI18N.t('hardware.weightsShort'), "var(--fg-3)", BTI18N.t('hardware.weights')]] : [])
-  .concat([["other", w ? BTI18N.t('hardware.ctxShort') : BTI18N.t('hardware.other'), "var(--fg-2)", w ? BTI18N.t('hardware.cudaContext') : BTI18N.t('hardware.other')]]);
+  .concat([["other", w ? BTI18N.t('hardware.ctxShort') : BTI18N.t('hardware.other'), "var(--fg-2)", w ? BTI18N.t('hardware.cuda') : BTI18N.t('hardware.other'), w ? BTI18N.t('hardware.cudaContext') : null]]);
 function vramSplit(g, px) {
   const v = g.vram_parts, T = g.mem_total || 1;
   // always draw the labelled bar: the label row is part of the column's height, so a card without
   // a component breakdown must not stretch its graphs and drop its VRAM bar relative to its peer
-  const parts = (v ? VP(v.weights != null).filter(p => v[p[0]] > 0).map(p => [p[1], p[2], v[p[0]], p[3]])
+  const parts = (v ? VP(v.weights != null).filter(p => v[p[0]] > 0).map(p => [p[1], p[2], v[p[0]], p[3], p[4]])
                    : [[BTI18N.t('hardware.inUse'), "var(--fg-2)", g.mem_used || 0]])
     .concat([[BTI18N.t('hardware.free'), "var(--basalt-800)", Math.max(0, T - g.mem_used)]]);
   return labelledBar(parts, T, px);
