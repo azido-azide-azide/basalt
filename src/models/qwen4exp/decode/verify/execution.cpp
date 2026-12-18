@@ -276,6 +276,7 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
         if (tail) { release_gpu_waits(5000); (void) peer_released(); }
         return false;
     }
+    if (tp_sync_ != nullptr && getenv("BASALT_V83_MAGIC") != nullptr) basalt::model::tp_v85_seed(tp_sync_->head_epoch);
     {   // v83 DIAG: re-seed the head epoch words once, right before the first window launches,
         // from the same pointer the graphs read. READBACKs (tp_head.cu) show the kernel's view.
         static bool v83_seeded = false;

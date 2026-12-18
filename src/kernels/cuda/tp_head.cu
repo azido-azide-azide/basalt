@@ -22,8 +22,13 @@ constexpr int kHeadBlk = 256;   // the head grids' block size; kHeadSub warps wo
 
 // The last block of a push grid publishes the epoch: every block's thread 0 adds itself to head_arrive, and the
 // gridDim-th one resets the counter, bumps head_epoch and releases the peer's head signal.
+__device__ uint64_t v85_epoch;   // v85 DIAG: same role, module memory (atomic-proven path)
 __device__ __forceinline__ void publish_epoch(uint32_t expected_blocks, uint64_t ep, uint32_t* head_arrive,
                                               uint64_t* head_epoch, uint64_t* peer_head_sig) {
+    if (threadIdx.x == 0)
+        printf("v85 ARRIVE grid={%d,%d} blk={%d,%d} exp=%u preadd=%u ep=%llu devword=%llu\n", (int) gridDim.x,
+               (int) gridDim.y, (int) blockIdx.x, (int) blockIdx.y, expected_blocks, *(volatile uint32_t*) head_arrive,
+               (unsigned long long) ep, (unsigned long long) atomicAdd(reinterpret_cast<unsigned long long*>(&v85_epoch), 0ull));
     __threadfence_system();
     const uint32_t arrived = atomicAdd(head_arrive, 1u) + 1u;
     printf("v80 PUBLISH arrived=%u exp=%u ep=%llu epo=%p sig=%p READBACK sig_now=%llu epo_now=%llu\n", arrived, expected_blocks,
@@ -33,6 +38,7 @@ __device__ __forceinline__ void publish_epoch(uint32_t expected_blocks, uint64_t
     if (arrived == expected_blocks) {
         *head_arrive = 0u;
         *head_epoch = ep;
+        (void) atomicAdd(reinterpret_cast<unsigned long long*>(&v85_epoch), 1ull);   // v85: bookkeeping via the atomic-proven path
         st_release_sys_u64(peer_head_sig, ep);
     }
 }
@@ -533,6 +539,22 @@ dflash2_merge_lp_kernel(float* __restrict__ lp, const float* __restrict__ r1_lp,
 }
 
 }  // namespace
+
+// v85 DIAG: seed the head epoch word from a KERNEL (atomic path) once per process.
+namespace { __global__ void v85_seed_kernel(uint64_t* word) {
+    if (threadIdx.x == 0 && blockIdx.x == 0) {
+        const unsigned long long prev = atomicExch(reinterpret_cast<unsigned long long*>(word), 200ull);
+        printf("v85 SEED-KERNEL wrote 200 prev=%llu now=%llu\n", prev,
+               (unsigned long long) atomicAdd(reinterpret_cast<unsigned long long*>(word), 0ull));
+    }
+} }  // namespace
+void tp_v85_seed(uint64_t* word) {
+    static bool done85 = false;
+    if (done85 || word == nullptr) return;
+    done85 = true;
+    v85_seed_kernel<<<1, 32>>>(word);
+    (void) cudaDeviceSynchronize();
+}
 
 // v78 DIAG: identity for the capture-time graph walk of the head handshake nodes.
 bool tp_head_is_finish_kernel(const void* f) { return f == reinterpret_cast<const void*>(&head_finish_kernel); }
