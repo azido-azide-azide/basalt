@@ -222,7 +222,7 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
     const size_t inbox = up((size_t) TpSync::kSlots * max_f32_elems * sizeof(float));
     const size_t topk = head
                               ? up((size_t) TpSync::kSlots * TpSync::kHeadMaxT * TpSync::kHeadSub *
-                                   TpSync::kHeadMaxK * sizeof(uint64_t))
+                                       (TpSync::kHeadMaxK + 1) * sizeof(uint64_t))   // v97b: +1 u64 per (t,sub) tag
                               : 0;
     const size_t sl_bytes = prompt ? up((size_t) sliced_elems * sizeof(float)) : 0;
     const size_t ag_bytes = prompt ? up((size_t) sliced_elems * sizeof(uint16_t)) : 0;

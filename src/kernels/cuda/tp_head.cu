@@ -23,6 +23,23 @@ constexpr int kHeadBlk = 256;   // the head grids' block size; kHeadSub warps wo
 // The last block of a push grid publishes the epoch: every block's thread 0 adds itself to head_arrive, and the
 // gridDim-th one resets the counter, bumps head_epoch and releases the peer's head signal.
 __device__ uint64_t v85_epoch;   // v85 DIAG: same role, module memory (atomic-proven path)
+__device__ __forceinline__ void v97_wait_tags(const uint64_t* tags, int t, uint64_t ep,
+                                              const uint32_t* abort_f, uint32_t* timeout_f) {
+    const uint64_t t0 = clock64();
+    uint32_t spins = 0;
+    for (;;) {
+        bool ready = true;
+        for (int sq = 0; sq < TpSync::kHeadSub; ++sq)
+            if (ld_cg_u64(tags + (size_t) t * TpSync::kHeadSub + sq) != ep) { ready = false; break; }
+        if (ready) return;
+        if ((++spins & 1023u) == 0u &&
+            (*reinterpret_cast<const volatile uint32_t*>(abort_f) != 0u || (clock64() - t0) > kTimeoutCycles)) {
+            give_up(abort_f, timeout_f);
+            return;
+        }
+    }
+}
+
 __device__ __forceinline__ void publish_epoch(uint32_t expected_blocks, uint64_t ep, uint32_t* head_arrive,
                                               uint64_t* head_epoch, uint64_t* peer_head_sig) {
     if (threadIdx.x == 0)
@@ -135,7 +152,9 @@ head_push_kernel(const float* __restrict__ local_y, float* __restrict__ peer_dst
     const int v_hi = (int) (((int64_t) (sub + 1) * r1_vec) / TpSync::kHeadSub);
     const float4* src = reinterpret_cast<const float4*>(local_y) + (size_t) t * (size_t) r1_vec;
     constexpr size_t kSlotElems = (size_t) TpSync::kHeadMaxT * TpSync::kHeadSub * TpSync::kHeadMaxK;
-    uint64_t* peer_topk_slot = peer_topk_base + (size_t) slot * kSlotElems;
+        constexpr size_t kSlotStride = kSlotElems + (size_t) TpSync::kHeadMaxT * TpSync::kHeadSub;   // v97: + tag words
+    uint64_t* peer_topk_slot = peer_topk_base + (size_t) slot * kSlotStride;
+        uint64_t* peer_v97_tags = peer_topk_slot + kSlotElems;   // v97
 
     if (keep <= 0 || keep > TpSync::kHeadMaxK) {
         // no usable keep level: push the whole slice's floats (the full-logits path, slice by slice)
@@ -259,7 +278,12 @@ head_push_kernel(const float* __restrict__ local_y, float* __restrict__ peer_dst
     }
 
     __syncthreads();
-    if (tid == 0) publish_epoch((uint32_t) (gridDim.x * gridDim.y), ep, head_arrive, head_epoch, peer_head_sig);
+    __syncthreads();   // v97b: this block's key stores complete before its tag is posted (system-fenced)
+    if (tid == 0) {
+        __threadfence_system();
+        st_wt_u64(peer_v97_tags + (size_t) t * TpSync::kHeadSub + sub, ep);
+        publish_epoch((uint32_t) (gridDim.x * gridDim.y), ep, head_arrive, head_epoch, peer_head_sig);
+    }
 }
 
 // ---- merge: rank 0, grid (kHeadSub, T); records each row's argmax in m_out
@@ -295,7 +319,10 @@ head_finish_kernel(float* __restrict__ head_logits, int32_t* __restrict__ m_out,
     const int keep = s_keep;
     const int slot = (int) (ep & (uint64_t)(TpSync::kSlots - 1));
     constexpr size_t kSlotElems = (size_t) TpSync::kHeadMaxT * TpSync::kHeadSub * TpSync::kHeadMaxK;
-    const uint64_t* my_topk_slot = my_topk_base + (size_t) slot * kSlotElems;
+        constexpr size_t kSlotStride = kSlotElems + (size_t) TpSync::kHeadMaxT * TpSync::kHeadSub;   // v97: + tag words
+    const uint64_t* my_slot = my_topk_base + (size_t) slot * kSlotStride;
+    const uint64_t* my_topk_slot = my_slot;
+    const uint64_t* v97_tags = my_slot + kSlotElems;   // v97
 
     float* row = head_logits + (size_t) t * (size_t) n_vocab;
     const int r0_vec = r0 >> 2;
@@ -336,11 +363,13 @@ head_finish_kernel(float* __restrict__ head_logits, int32_t* __restrict__ m_out,
         if (s_last_row) {
             if (tid == 0) {
                 head_row_arr[t] = 0u;
-                spin_wait_sys(head_sig, ep, abort_f, timeout_f);
+                v97_wait_tags(v97_tags, t, ep, abort_f, timeout_f);   // v97: content doorbell, not the sig
             }
             __syncthreads();
             if (warp == 0) {
                 uint64_t k = 0ull;
+                if (tid == 0) v97_wait_tags(v97_tags, t, ep, abort_f, timeout_f);   // v97
+                __syncwarp();
                 if (lane < TpSync::kHeadSub) {
                     k = ld_cg_u64(head_r0_arg + (size_t) t * TpSync::kHeadSub + lane);
                 } else if (lane < 2 * TpSync::kHeadSub) {
