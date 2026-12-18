@@ -461,8 +461,10 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
             (void) peer_released();
             return false;
         }
+if (!(tp_sync_ != nullptr && tp_rank_ == 0 && head_keep_d_ != nullptr)) {   // v96: the TP pair's finish already merged both ranks into m_out
         sample_tokens_probe(head_logits_, T, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, probe ? m_q_ : nullptr,
                             probe ? T - 1 : 0, probe ? m_qp_ : nullptr, cs_);
+        }
     }
     if (tp_sync_ == nullptr) (void) cudaStreamQuery(cs_);
     if (taps_hook_) {
@@ -846,8 +848,10 @@ bool Verifier::run_end(int32_t* out, std::string& err) {
         if (sampled) { sp.top_ids = m_top_; sp.n_top = kTopIds; }
         if (sampler_list_len(sp.top_k, (int) n_vocab_) > kSamplerNarrowMax && sampled && !exact_head_rows(T, err))
             return false;
+if (!(tp_sync_ != nullptr && tp_rank_ == 0 && head_keep_d_ != nullptr)) {   // v96: the TP pair's finish already merged both ranks into m_out
         sample_tokens_probe(head_logits_, T, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, probe ? m_q_ : nullptr,
                             probe ? T - 1 : 0, probe ? m_qp_ : nullptr, cs_);
+        }
         if (cudaStreamSynchronize(cs_) != cudaSuccess) {   // m_out_ is the mapped h_out_: synced, it is readable
             err = "verify: the head sampling failed";
             return false;
