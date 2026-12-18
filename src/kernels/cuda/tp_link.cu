@@ -274,6 +274,7 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
             float* recv = nullptr;
             uint64_t* hsig = nullptr;
             uint64_t* hep = nullptr;
+            uint64_t* lep = nullptr; uint32_t* larr = nullptr; uint64_t* lsig = nullptr;   // v93
             uint32_t* har = nullptr;
             uint64_t* topk_d = nullptr;
             uint64_t* r0arg = nullptr;
@@ -289,6 +290,8 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
             // v91 FIX: the old chain ended with `&& (!host && ...)`, which made host mode ALWAYS fail the alloc.
             if (ok && !host)
                 ok = cudaMalloc((void**) &sig, 8) == cudaSuccess && cudaMemset(sig, 0, 8) == cudaSuccess &&
+                     cudaHostAlloc((void**) &lsig, 8, cudaHostAllocMapped) == cudaSuccess &&
+                     cudaMemset(lsig, 0, 8) == cudaSuccess &&
                      cudaHostAlloc((void**) &hsig, 8, cudaHostAllocMapped) == cudaSuccess &&
                      cudaMemset(hsig, 0, 8) == cudaSuccess &&
                      cudaMalloc((void**) &recv, (size_t) TpSync::kSlots * max_f32_elems * sizeof(float)) ==
@@ -328,7 +331,10 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
             // the head's epoch pair on every rank (the verifier's LM head and the drafter's top-k lists both use it)
             ok = ok && cudaHostAlloc((void**) &hep, 8, cudaHostAllocMapped) == cudaSuccess &&
                  cudaHostAlloc((void**) &har, 4, cudaHostAllocMapped) == cudaSuccess &&
-                 cudaMemset(hep, 0, 8) == cudaSuccess && cudaMemset(har, 0, 4) == cudaSuccess;   // v86: pinned class
+                 cudaMemset(hep, 0, 8) == cudaSuccess && cudaMemset(har, 0, 4) == cudaSuccess &&
+                 cudaHostAlloc((void**) &lep, 8, cudaHostAllocMapped) == cudaSuccess &&
+                 cudaHostAlloc((void**) &larr, 4, cudaHostAllocMapped) == cudaSuccess &&
+                 cudaMemset(lep, 0, 8) == cudaSuccess && cudaMemset(larr, 0, 4) == cudaSuccess;   // v93   // v86: pinned class
             if (ok && head) {   // rank 0's top-k inbox and the pair's head scratch
                 if (ok && !host && r == 0)
                     ok = cudaHostAlloc((void**) &topk_d, topk, cudaHostAllocMapped) == cudaSuccess && cudaMemset(topk_d, 0, topk) == cudaSuccess;
@@ -353,6 +359,7 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
                 s.my_recv_ag = host ? s.my_recv_ag : recv_ag;
             }
             s.head_epoch = hep;
+            s.logit_epoch = lep; s.logit_arrive = larr;   // v93
             s.head_arrive = har;
             if (head && r == 0) {
                 s.head_r0_arg = r0arg;
@@ -361,7 +368,7 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
             if (!host) {
                 s.my_sig = sig;
                 s.my_recv_f32 = recv;
-                s.head_sig = hsig;
+                s.head_sig = hsig; s.logit_sig = lsig; s.peer_logit_sig = lsig;   // v93
                 if (head && r == 0) s.my_head_topk = topk_d;
             }
         }
@@ -380,6 +387,7 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
             pair[r].peer_sl_sum_ev[i] = pair[1 - r].sl_sum_ev[i];
         }
         pair[r].peer_head_sig = pair[1 - r].head_sig;
+        pair[r].peer_logit_sig = pair[1 - r].logit_sig;   // v93
         if (head) pair[r].peer_head_topk = pair[0].my_head_topk;   // rank 0 reads its own inbox; rank 1 pushes into it
     }
     {   // v82 DIAG: memory-identity self-test. Seed small magics into the two head words from the

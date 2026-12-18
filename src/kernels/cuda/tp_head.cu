@@ -586,14 +586,14 @@ void tp_push_logits_f32(const float* local_y, float* peer_logits_dst, int T, int
                         const TpSync& sync, void* stream) {
     if (T <= 0 || r1 <= 0) return;
     cudaStream_t cs = static_cast<cudaStream_t>(stream);
-    push_logits_kernel<256><<<16, 256, 0, cs>>>(local_y, peer_logits_dst, T, r1 >> 2, ld_dst >> 2, sync.head_epoch,
-                                                sync.peer_head_sig, sync.head_arrive);
+    push_logits_kernel<256><<<16, 256, 0, cs>>>(local_y, peer_logits_dst, T, r1 >> 2, ld_dst >> 2, sync.logit_epoch,
+                                                sync.peer_logit_sig, sync.logit_arrive);   // v93 own words
 }
 
 void tp_wait_logits(const TpSync& sync, void* stream) {
     cudaStream_t cs = static_cast<cudaStream_t>(stream);
-    kernels::launch_pdl(wait_logits_kernel, dim3(1), dim3(32), 0, cs, sync.head_epoch, sync.head_sig, sync.h_abort,
-                        sync.h_timeout);
+    kernels::launch_pdl(wait_logits_kernel, dim3(1), dim3(32), 0, cs, sync.logit_epoch, sync.logit_sig, sync.h_abort,
+                        sync.h_timeout);   // v93 own words
 }
 
 void tp_head_push(const float* local_y, float* peer_logits_dst, const int32_t* keep_d, int T, int r0, int r1,

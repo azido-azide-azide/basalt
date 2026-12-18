@@ -46,6 +46,14 @@ struct TpSync {
     // (or the sampler's top-k order keys, or the drafter's top-k lists) to rank 0, which merges and samples.  Every
     // pair carries them; the top-k inbox and the finish kernel's scratch only come with an inbox of 65536 floats or
     // more (the verifier's pair).
+    // v93: the eager full-logits resample pair (tp_push_logits_f32 / tp_wait_logits) gets its OWN
+    // handshake words: sharing head_epoch/head_sig/head_arrive with the in-graph topk pair let two
+    // differently-sized grids (16 vs 8xT) interleave on ONE arrival counter - the 8xT gate never
+    // completed, the epoch thrashed 1-2, and every window merged a stale topk slot.
+    uint64_t* logit_epoch = nullptr;
+    uint64_t* logit_sig = nullptr;
+    uint32_t* logit_arrive = nullptr;
+    uint64_t* peer_logit_sig = nullptr;
     uint64_t* head_epoch = nullptr;      ///< local VRAM [1], bumped by the pushing kernel
     uint64_t* head_sig = nullptr;        ///< [1] written by the peer (local VRAM under P2P, the host region under Host)
     uint64_t* peer_head_sig = nullptr;   ///< the peer's head_sig
