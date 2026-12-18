@@ -218,6 +218,12 @@ head_push_kernel(const float* __restrict__ local_y, float* __restrict__ peer_dst
             Sort2(smem.sort2).Sort(items2, TpHeadKeyDesc{});
             if (2 * tid < keep) st_wt_u64(dst_k + 2 * tid, items2[0]);
             if (2 * tid + 1 < keep) st_wt_u64(dst_k + 2 * tid + 1, items2[1]);
+            if (sub == 0 && tid < 2) {   // v95: write-then-readback of the first candidates through the peer VA
+                const uint64_t rb = ld_cg_u64(dst_k + tid);
+                const uint64_t mine = (tid == 0) ? items2[0] : items2[1];
+                printf("v95 PUSHK t=%d slot=%d w=%llx rb=%llx %s\n", t, slot, (unsigned long long) mine,
+                       (unsigned long long) rb, mine == rb ? "OK" : "DIFF");
+            }
         } else {
             // pathological (more than 512 candidates above the cut): exact iterative max-keep, one pass per rank
             uint64_t prev = 0xffffffffffffffffull;
@@ -438,6 +444,10 @@ head_finish_kernel(float* __restrict__ head_logits, int32_t* __restrict__ m_out,
     }
 
     // the last block of the grid takes the epoch (no signal back: rank 0's push side does not exist)
+    if (blockIdx.x == 0 && blockIdx.y == 0 && tid < 2) {   // v95: what the inbox answers at merge time
+        const uint64_t k = ld_cg_u64(my_topk_slot + ((size_t) blockIdx.y * TpSync::kHeadSub + 0) * TpSync::kHeadMaxK + tid);
+        printf("v95 FINISHK t=%d slot_ep=%llu k=%llx\n", (int) blockIdx.y, (unsigned long long) ep, (unsigned long long) k);
+    }
     __syncthreads();
     if (tid == 0) {
         const uint32_t done = atomicAdd(head_arrive, 1u) + 1u;
