@@ -35,11 +35,16 @@ __device__ __forceinline__ void publish_epoch(uint32_t expected_blocks, uint64_t
            (unsigned long long) ep, (void*) head_epoch, (void*) peer_head_sig,
            (unsigned long long) *reinterpret_cast<const volatile uint64_t*>(peer_head_sig),
            (unsigned long long) *reinterpret_cast<const volatile uint64_t*>(head_epoch));
+    if (threadIdx.x == 0)
+        printf("v92 GATE %s arrived=%u exp=%u\n", arrived == expected_blocks ? "HIT" : "MISS", arrived, expected_blocks);
     if (arrived == expected_blocks) {
         *head_arrive = 0u;
         *head_epoch = ep;
-        (void) atomicAdd(reinterpret_cast<unsigned long long*>(&v85_epoch), 1ull);   // v85: bookkeeping via the atomic-proven path
+        (void) atomicAdd(reinterpret_cast<unsigned long long*>(&v85_epoch), 1ull);
         st_release_sys_u64(peer_head_sig, ep);
+        if (threadIdx.x == 0)
+            printf("v92 COMMITTED ep=%llu devword=%llu\n", (unsigned long long) ep,
+                   (unsigned long long) atomicAdd(reinterpret_cast<unsigned long long*>(&v85_epoch), 0ull));
     }
 }
 
@@ -73,6 +78,11 @@ push_logits_kernel(const float* __restrict__ local_y, float* __restrict__ peer_d
 // waits for and spins on the peer's signal.
 __global__ void __launch_bounds__(32)
 wait_logits_kernel(uint64_t* head_epoch, const uint64_t* head_sig, const uint32_t* abort_f, uint32_t* timeout_f) {
+    if (threadIdx.x == 0)
+        printf("v92 WAITLOG-ENTRY epword=%llx EREAD=%llu SIGREAD=%llu\n",
+               (unsigned long long) (uintptr_t) head_epoch,
+               (unsigned long long) *reinterpret_cast<const volatile uint64_t*>(head_epoch),
+               (unsigned long long) *reinterpret_cast<const volatile uint64_t*>(head_sig));
     if (threadIdx.x == 0) {
         const uint64_t ep = *head_epoch + 1;
         *head_epoch = ep;
