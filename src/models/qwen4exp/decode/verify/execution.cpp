@@ -831,8 +831,19 @@ bool Verifier::run_end(int32_t* out, std::string& err) {
     gm.mark(2);
     for (int t = 0; t < T; ++t) out[t] = ((volatile int32_t*) h_out_)[t];
     for (int t = 0; t < T && t < 2; ++t) {
-        char tg[64];
-        std::snprintf(tg, sizeof(tg), "window pos=%lld T=%d lb=%d t=%d", (long long) fl_.pos0, T, (int) lb_, t);
+        char tg[160];
+        unsigned long long t_ep = 0, t_sig = 0;
+        unsigned t_ab = 0, t_to = 0;
+        if (tp_sync_ != nullptr) {
+            if (tp_sync_->head_epoch)
+                (void) cudaMemcpy(&t_ep, tp_sync_->head_epoch, sizeof(t_ep), cudaMemcpyDeviceToHost);
+            if (tp_sync_->head_sig)
+                (void) cudaMemcpy(&t_sig, tp_sync_->head_sig, sizeof(t_sig), cudaMemcpyDeviceToHost);
+            t_ab = tp_sync_->h_abort ? *tp_sync_->h_abort : 0u;
+            t_to = tp_sync_->h_timeout ? *tp_sync_->h_timeout : 0u;
+        }
+        std::snprintf(tg, sizeof(tg), "window pos=%lld T=%d lb=%d t=%d ep=%llu sig=%llu ab=%u to=%u",
+                      (long long) fl_.pos0, T, (int) lb_, t, t_ep, t_sig, t_ab, t_to);
         v73_dump(tg, head_logits_ + (size_t) t * (size_t) n_vocab_, (int) n_vocab_, out[t]);
     }
     if (phase_.enabled) phase_.observe(reinterpret_cast<const int32_t*>(out), T);
