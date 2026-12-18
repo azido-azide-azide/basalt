@@ -49,6 +49,10 @@ template <int kThreads>
 __global__ void __launch_bounds__(kThreads)
 push_logits_kernel(const float* __restrict__ local_y, float* __restrict__ peer_dst, int T, int r1_vec, int ld_vec,
                    uint64_t* head_epoch, uint64_t* peer_head_sig, uint32_t* head_arrive) {
+    if (blockIdx.x == 0 && threadIdx.x == 0)
+        printf("v88 PUSHLOG-ENTRY grid={%d,%d} epword=%llx EREAD=%llu\n", (int) gridDim.x, (int) gridDim.y,
+               (unsigned long long) (uintptr_t) head_epoch,
+               (unsigned long long) *reinterpret_cast<const volatile uint64_t*>(head_epoch));
     const int tid = threadIdx.x;
     const int gtid = blockIdx.x * kThreads + tid;
     const int gstride = gridDim.x * kThreads;
@@ -83,6 +87,10 @@ __global__ void __launch_bounds__(kHeadBlk)
 head_push_kernel(const float* __restrict__ local_y, float* __restrict__ peer_dst,
                  uint64_t* __restrict__ peer_topk_base, const int32_t* __restrict__ keep_d, int r0, int r1_vec,
                  int ld_vec, uint64_t* head_epoch, uint64_t* peer_head_sig, uint32_t* head_arrive) {
+    if (blockIdx.x == 0 && blockIdx.y == 0 && threadIdx.x == 0)
+        printf("v88 PUSH-ENTRY grid={%d,%d} epword=%llx EREAD=%llu\n", (int) gridDim.x, (int) gridDim.y,
+               (unsigned long long) (uintptr_t) head_epoch,
+               (unsigned long long) *reinterpret_cast<const volatile uint64_t*>(head_epoch));
     if (blockIdx.x == 0 && threadIdx.x == 0)
         printf("v79 PUSH-RAN grid={%d,%d}\n", (int) gridDim.x, (int) gridDim.y);
     using Sort1 = cub::BlockMergeSort<uint64_t, kHeadBlk, 1>;
@@ -245,6 +253,10 @@ head_finish_kernel(float* __restrict__ head_logits, int32_t* __restrict__ m_out,
                    uint32_t* __restrict__ head_row_arr, const int32_t* __restrict__ keep_d, int r0, int n_vocab,
                    uint64_t* head_epoch, const uint64_t* head_sig, uint32_t* head_arrive,
                    const uint32_t* abort_f, uint32_t* timeout_f) {
+    if (blockIdx.x == 0 && blockIdx.y == 0 && threadIdx.x == 0)
+        printf("v88 FIN-ENTRY grid={%d,%d} epword=%llx EREAD=%llu\n", (int) gridDim.x, (int) gridDim.y,
+               (unsigned long long) (uintptr_t) head_epoch,
+               (unsigned long long) *reinterpret_cast<const volatile uint64_t*>(head_epoch));
     if (blockIdx.x == 0 && blockIdx.y == 0 && threadIdx.x == 0)
         printf("v79 FINISH-RAN grid={%d,%d} keep=%d\n", (int) gridDim.x, (int) gridDim.y, *keep_d);
     __shared__ uint64_t s_ep;
