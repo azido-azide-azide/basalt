@@ -26,6 +26,8 @@ __device__ __forceinline__ void publish_epoch(uint32_t expected_blocks, uint64_t
                                               uint64_t* head_epoch, uint64_t* peer_head_sig) {
     __threadfence_system();
     const uint32_t arrived = atomicAdd(head_arrive, 1u) + 1u;
+    printf("v80 PUBLISH arrived=%u exp=%u ep=%llu epo=%p sig=%p\n", arrived, expected_blocks,
+           (unsigned long long) ep, (void*) head_epoch, (void*) peer_head_sig);
     if (arrived == expected_blocks) {
         *head_arrive = 0u;
         *head_epoch = ep;
@@ -408,6 +410,11 @@ head_finish_kernel(float* __restrict__ head_logits, int32_t* __restrict__ m_out,
     __syncthreads();
     if (tid == 0) {
         const uint32_t done = atomicAdd(head_arrive, 1u) + 1u;
+        if (blockIdx.x == 0 && blockIdx.y == 0)
+            printf("v80 FINISH-TAIL done=%u thresh=%u ep=%llu sig_now=%llu epo=%p\n", done,
+                   (unsigned) (gridDim.x * gridDim.y), (unsigned long long) ep,
+                   (unsigned long long) *reinterpret_cast<const volatile uint64_t*>(head_sig),
+                   (void*) head_epoch);
         if (done == (uint32_t) (gridDim.x * gridDim.y)) {
             *head_arrive = 0u;
             *head_epoch = ep;
