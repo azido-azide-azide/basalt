@@ -368,7 +368,7 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
             if (!host) {
                 s.my_sig = sig;
                 s.my_recv_f32 = recv;
-                s.head_sig = hsig; s.logit_sig = lsig; s.peer_logit_sig = lsig;   // v93
+                s.head_sig = hsig; s.logit_sig = lsig;   // v94: peer_logit_sig crossed uniformly below
                 if (head && r == 0) s.my_head_topk = topk_d;
             }
         }

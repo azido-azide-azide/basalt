@@ -39,8 +39,9 @@ __device__ __forceinline__ void publish_epoch(uint32_t expected_blocks, uint64_t
         printf("v92 GATE %s arrived=%u exp=%u\n", arrived == expected_blocks ? "HIT" : "MISS", arrived, expected_blocks);
     if (arrived == expected_blocks) {
         *head_arrive = 0u;
-        *head_epoch = ep;
+        (void) atomicExch(reinterpret_cast<unsigned long long*>(head_epoch), (unsigned long long) ep);   // v94: atomic lane
         (void) atomicAdd(reinterpret_cast<unsigned long long*>(&v85_epoch), 1ull);
+        (void) atomicExch(reinterpret_cast<unsigned long long*>(peer_head_sig), (unsigned long long) ep);  // v94: was st_release_sys
         st_release_sys_u64(peer_head_sig, ep);
         if (threadIdx.x == 0)
             printf("v92 COMMITTED ep=%llu devword=%llu\n", (unsigned long long) ep,
@@ -71,7 +72,7 @@ push_logits_kernel(const float* __restrict__ local_y, float* __restrict__ peer_d
     }
     __syncthreads();
     if (tid == 0)
-        publish_epoch((uint32_t) gridDim.x, *head_epoch + 1, head_arrive, head_epoch, peer_head_sig);
+        publish_epoch((uint32_t) gridDim.x, atomicAdd(reinterpret_cast<unsigned long long*>(head_epoch), 0ull) + 1, head_arrive, head_epoch, peer_head_sig);   // v94
 }
 
 // Rank 0's side of a full-logits push: PDL-launched behind the head compute; thread 0 takes the epoch the push
@@ -84,8 +85,8 @@ wait_logits_kernel(uint64_t* head_epoch, const uint64_t* head_sig, const uint32_
                (unsigned long long) *reinterpret_cast<const volatile uint64_t*>(head_epoch),
                (unsigned long long) *reinterpret_cast<const volatile uint64_t*>(head_sig));
     if (threadIdx.x == 0) {
-        const uint64_t ep = *head_epoch + 1;
-        *head_epoch = ep;
+        const uint64_t ep = atomicAdd(reinterpret_cast<unsigned long long*>(head_epoch), 1ull) + 1;   // v94: atomic bump
+        (void) ep;
         spin_wait_sys(head_sig, ep, abort_f, timeout_f);
     }
     kernels::pdl_launch_dependents();
@@ -122,7 +123,7 @@ head_push_kernel(const float* __restrict__ local_y, float* __restrict__ peer_dst
     const int warp = tid >> 5;
     const int lane = tid & 31;
     if (tid == 0) {
-        s_ep = *reinterpret_cast<const volatile uint64_t*>(head_epoch) + 1;
+        s_ep = atomicAdd(reinterpret_cast<unsigned long long*>(const_cast<uint64_t*>(head_epoch)), 0ull) + 1;   // v94
         s_keep = *keep_d;
     }
     __syncthreads();
@@ -280,7 +281,7 @@ head_finish_kernel(float* __restrict__ head_logits, int32_t* __restrict__ m_out,
     const int warp = tid >> 5;
     const int lane = tid & 31;
     if (tid == 0) {
-        s_ep = *reinterpret_cast<const volatile uint64_t*>(head_epoch) + 1;
+        s_ep = atomicAdd(reinterpret_cast<unsigned long long*>(const_cast<uint64_t*>(head_epoch)), 0ull) + 1;   // v94
         s_keep = *keep_d;
     }
     __syncthreads();
