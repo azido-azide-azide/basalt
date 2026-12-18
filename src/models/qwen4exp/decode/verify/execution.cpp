@@ -830,8 +830,11 @@ bool Verifier::run_end(int32_t* out, std::string& err) {
     }
     gm.mark(2);
     for (int t = 0; t < T; ++t) out[t] = ((volatile int32_t*) h_out_)[t];
-    for (int t = 0; t < T && t < 2; ++t)
-        v73_dump("window", head_logits_ + (size_t) t * (size_t) n_vocab_, (int) n_vocab_, out[t]);
+    for (int t = 0; t < T && t < 2; ++t) {
+        char tg[64];
+        std::snprintf(tg, sizeof(tg), "window pos=%lld T=%d lb=%d t=%d", (long long) fl_.pos0, T, (int) lb_, t);
+        v73_dump(tg, head_logits_ + (size_t) t * (size_t) n_vocab_, (int) n_vocab_, out[t]);
+    }
     if (phase_.enabled) phase_.observe(reinterpret_cast<const int32_t*>(out), T);
     gm.mark(3);
     ++windows;

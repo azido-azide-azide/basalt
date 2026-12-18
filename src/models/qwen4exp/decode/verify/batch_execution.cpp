@@ -324,7 +324,7 @@ bool Verifier::run_slot_segs_one(const int* rows, const int* lens, int S, const 
         ++tp_peer_->windows;
         for (int t = 0; t < R; ++t) out[t] = ((volatile int32_t*) h_out_)[t];
         for (int t = 0; t < R && t < 2; ++t)
-            v73_dump("batch-tp2", head_logits_ + (size_t) t * (size_t) n_vocab_, (int) n_vocab_, out[t]);
+            v73_dump("batch-tp2 R=%d", head_logits_ + (size_t) t * (size_t) n_vocab_, (int) n_vocab_, out[t]);
         if (phase_.enabled) phase_.observe(reinterpret_cast<const int32_t*>(out), R);
         progress_at("decode");
         progress_beat();
@@ -446,7 +446,7 @@ bool Verifier::run_slot_segs_one(const int* rows, const int* lens, int S, const 
     if (le_ >= g.n_layers) {
         for (int t = 0; t < R; ++t) out[t] = ((volatile int32_t*) h_out_)[t];
         for (int t = 0; t < R && t < 2; ++t)
-            v73_dump("batch", head_logits_ + (size_t) t * (size_t) n_vocab_, (int) n_vocab_, out[t]);
+            v73_dump("batch-batch R=%d", head_logits_ + (size_t) t * (size_t) n_vocab_, (int) n_vocab_, out[t]);
         if (phase_.enabled) phase_.observe(reinterpret_cast<const int32_t*>(out), R);
         progress_at("decode");
         progress_beat();
