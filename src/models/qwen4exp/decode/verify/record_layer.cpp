@@ -157,6 +157,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
     // the GDN mixer split by key head: the layer's q8_1 rows and a doorbell for the peer's key heads; in a batch
     // window CUDA0 runs the whole layer and the doorbell only passes
     const bool gs_ring = dm && v_.gs_nk0_ > 0 && !is_qsa_layer(g, l);
+    const bool gs_ring_pub = dm && (v_.gs_nk0_ > 0 || v_.gs_ring_ready_) && !is_qsa_layer(g, l);
     const bool gs_split = gs_ring && !v_.batch_rec_;
     // a GDN layer's middle as one persistent kernel (mid_chain.hpp) between the layer's two hc reads: the qkv + z pair,
     // the recurrence and the output projection, bitwise the kernels it replaces
@@ -246,7 +247,7 @@ bool Verifier::WindowRecorder::pre(int64_t l) {
             cudaMemcpy2DAsync(v_.df_taps_ + k * N, (size_t) v_.df_ld_ * sizeof(float), v_.mixed_, (size_t) N * sizeof(float),
                               (size_t) N * sizeof(float), (size_t) n,
                               v_.df_taps_host_ ? cudaMemcpyDeviceToHost : cudaMemcpyDeviceToDevice, cs);
-    if (gs_ring) {
+    if (gs_ring_pub) {
         if (!read_q8) native_quantize_q8_1(v_.mixed_, v_.xq_, (int) N, n, cs);
         const int64_t r = l - v_.lb_;
         dec_moe_mix_publish(v_.xq_, v_.mixed_, n, (int) N, v_.gs_m_xq_ + (size_t) r * v_.dm_->xq_stride,

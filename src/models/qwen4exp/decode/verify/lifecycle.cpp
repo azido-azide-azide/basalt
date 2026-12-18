@@ -192,6 +192,7 @@ Verifier::~Verifier() {
                      h_flagA_, h_plan_, h_flagB_, h_q_, h_qp_, h_top_, h_head_from_, h_plan_err_, h_pprev_};
     for (void* h : hosts)
         if (h) cudaFreeHost(h);
+    gs_ring_free();
 }
 
 void Verifier::give_back() {

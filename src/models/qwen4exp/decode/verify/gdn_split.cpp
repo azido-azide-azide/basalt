@@ -56,6 +56,21 @@ static int gs_plan(const ModelGeometry& g, int dev0, int dev1) { return g_gs_off
 // weights at its achieved bandwidth, less the peer item's growth per window token beyond the first.  Its reserve
 // displaces the same bytes of experts from the peer to RAM, which decode pays as CPU-tier misses.  The prompt path is
 // not priced: it streams the displaced experts with the rest of a chunk's, at no measurable cost.
+bool Verifier::gs_ring_init() {
+    if (gs_ring_ready_ || dm_ == nullptr) return gs_ring_ready_;
+    const OnDevice on(device_);
+    gs_ring_ready_ = mapped((size_t) dm_->rings * dm_->xq_stride, (void**) &gs_h_xq_, (void**) &gs_m_xq_) &&
+                     mapped((size_t) dm_->rings * dm_->x_stride * 4, (void**) &gs_h_x_, (void**) &gs_m_x_);
+    if (!gs_ring_ready_) cudaGetLastError();
+    return gs_ring_ready_;
+}
+
+void Verifier::gs_ring_free() {
+    if (gs_h_xq_) cudaFreeHost(gs_h_xq_);
+    if (gs_h_x_) cudaFreeHost(gs_h_x_);
+    gs_h_xq_ = nullptr; gs_m_xq_ = nullptr; gs_h_x_ = nullptr; gs_m_x_ = nullptr; gs_ring_ready_ = false;
+}
+
 bool Verifier::gs_decide(const WeightTable& wt, const ModelGeometry& g, int dev0, int dev1, int max_t,
                          int64_t displaced) {
     g_gs_off = false;
@@ -279,9 +294,9 @@ void Verifier::gs_init() {
         ok = ok && cudaMalloc((void**) &gs_mixl_, tab.size() * sizeof(tab[0])) == cudaSuccess &&
              basalt::core::device_copy(gs_mixl_, tab.data(), tab.size() * sizeof(tab[0]), cudaMemcpyHostToDevice) == cudaSuccess;
     }
-    ok = ok && mapped((size_t) dm_->rings * dm_->xq_stride, (void**) &gs_h_xq_, (void**) &gs_m_xq_) &&
-         mapped((size_t) dm_->rings * dm_->x_stride * 4, (void**) &gs_h_x_, (void**) &gs_m_x_) &&
-         mapped((size_t) max_t_ * N * 4, (void**) &gs_h_part_, (void**) &gs_m_part_);
+    if (!gs_ring_ready_) gs_ring_init();
+    ok = ok && gs_ring_ready_ &&
+                  mapped((size_t) max_t_ * N * 4, (void**) &gs_h_part_, (void**) &gs_m_part_);
     if (ok) {   // gs_move's staging, pinned so the moves run at the bus rate
         const size_t full_f = (size_t) S * HV * S + (size_t) C * HIST, nl = (size_t) gs_ca_.n_layers;
         ok = cudaHostAlloc((void**) &gs_h_full_, full_f * nl * 4, cudaHostAllocPortable) == cudaSuccess &&
@@ -330,10 +345,10 @@ void Verifier::gs_free() {
         if (gs_qkv0_) cudaFree(gs_qkv0_);
         if (gs_z0_) cudaFree(gs_z0_);
     }
-    for (void* h : {(void*) gs_h_xq_, (void*) gs_h_x_, (void*) gs_h_part_, (void*) gs_h_full_, (void*) gs_h_slice_})
+    for (void* h : {(void*) gs_h_part_, (void*) gs_h_full_, (void*) gs_h_slice_})
         if (h) cudaFreeHost(h);
     gs_h_full_ = gs_h_slice_ = nullptr;
-    gs_h_x_ = gs_m_x_ = gs_h_part_ = gs_m_part_ = nullptr;
+    gs_h_part_ = gs_m_part_ = nullptr;
     gs_mixl_ = nullptr; gs_pscr_ = nullptr; gs_qkv0_ = gs_z0_ = nullptr;
     gs_live_ = gs_split_ = false;
     gs_commit_pending_ = false;
@@ -341,7 +356,7 @@ void Verifier::gs_free() {
     gs_ss_ = nullptr;
     gs_layers_.clear();
     gs_state_ = nullptr;
-    gs_mix_ = nullptr; gs_pxq_ = nullptr; gs_h_xq_ = nullptr; gs_m_xq_ = nullptr;
+    gs_mix_ = nullptr; gs_pxq_ = nullptr;
     gs_nk0_ = 0;
     gs_dev_ = -1;
 }

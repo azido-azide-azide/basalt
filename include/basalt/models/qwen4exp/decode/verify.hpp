@@ -400,6 +400,8 @@ public:
     /// Prices the GDN mixer split at start and keeps it only when its modelled decode saving beats its cost: the
     /// `displaced` expert bytes its peer reserve pushes off the peer.  Windows of up to max_t tokens.  Call before
     /// gs_cuda0_bytes / gs_peer_bytes; true when the split is taken.
+    bool gs_ring_init();
+    void gs_ring_free();
     static bool gs_decide(const WeightTable& wt, const ModelGeometry& g, int dev0, int dev1, int max_t, int64_t displaced);
     /// The peer bytes the head split by vocabulary loads after the peer's expert tier is filled, for a head of
     /// `row_bytes` per row and native `type`, windows of up to max_t tokens; 0 when the split is not taken.
@@ -1004,6 +1006,7 @@ private:
     // session gs_ss_ (CUDA0's copies of them are stale); split: the last window ran split
     basalt::kernels::GdnCommitLayers gs_ca_;
     bool gs_live_ = false, gs_split_ = false;
+    bool gs_ring_ready_ = false;   // ring staging owned by gs_ring_init, independent of the mixer split
     bool gs_commit_pending_ = false;
     cudaEvent_t gs_commit_done_ = nullptr;
     SessionState* gs_ss_ = nullptr;
