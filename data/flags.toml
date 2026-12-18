@@ -58,6 +58,9 @@ ple-row-cache.doc = {type = "rows", default = "1048576 (`0` = off)", text = "Qwe
 ple-inflight.flag = {value = "N", type = "int", default = 256, models = ["qwen4exp"]}
 ple-inflight.help = "outstanding SSD reads (default {default})"
 ple-inflight.doc = {type = "integer, at least 1", default = "256", text = "Qwen4-35B-A3B. Outstanding SSD reads of the n-gram table with `ple-io direct`."}
+load-threads.flag = {value = "N", type = "int", default = 6, models = ["qwen4exp"]}
+load-threads.help = "threads that read the pack into the resident arena at start-up (default {default}).\nStart-up time only: raise it when the drive and the cores stream the pack faster than 6 threads pull. It changes no output."
+load-threads.doc = {type = "integer, at least 1", default = "6", text = "Flash-Next only. Threads that read the pack into the resident arena at start-up. Start-up time only; it changes no output."}
 ple-delay-us.flag = {value = "U", type = "f64", default = 0.0, models = ["qwen4exp"]}
 ple-delay-us.help = "fault injection: each row read completes no earlier than U us"
 ple-delay-us.doc = {binary = "engine", default = "0", text = "Fault injection: each n-gram row read completes no earlier than U microseconds. Settings of the table's reads (`ple-io`, `ple-row-cache`, `ple-inflight`) are in [configuration](index.md#expert-cache-and-memory)."}
