@@ -520,6 +520,10 @@ dflash2_merge_lp_kernel(float* __restrict__ lp, const float* __restrict__ r1_lp,
 
 }  // namespace
 
+// v78 DIAG: identity for the capture-time graph walk of the head handshake nodes.
+bool tp_head_is_finish_kernel(const void* f) { return f == reinterpret_cast<const void*>(&head_finish_kernel); }
+bool tp_head_is_push_kernel(const void* f) { return f == reinterpret_cast<const void*>(&head_push_kernel); }
+
 void tp_push_logits_f32(const float* local_y, float* peer_logits_dst, int T, int r1, int ld_dst,
                         const TpSync& sync, void* stream) {
     if (T <= 0 || r1 <= 0) return;

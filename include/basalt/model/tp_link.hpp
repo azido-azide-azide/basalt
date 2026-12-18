@@ -133,6 +133,8 @@ void tp_head_push(const float* local_y, float* peer_logits_dst, const int32_t* k
                   int ld_dst, const TpSync& sync, void* stream);
 /// Rank 0: merge the peer's keys (or its rows over host memory) into `head_logits` and record each row's argmax
 /// in `m_out`; with `keep_d` in 1..kHeadMaxK the rows' top-k candidates become exact, the rest stay -inf.
+bool tp_head_is_finish_kernel(const void* f);
+bool tp_head_is_push_kernel(const void* f);
 void tp_head_finish(float* head_logits, int32_t* m_out, const float* r1_rows, const int32_t* keep_d, int T, int r0,
                     int n_vocab, const TpSync& sync, void* stream);
 /// Gather `n_rows` int8 head-plane rows (`row_ids`, negative: zeros) with their scales into a fresh plane.

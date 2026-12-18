@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cuda.h>
+#include <basalt/model/tp_link.hpp>
+#include <vector>
 #include <string>
 
 namespace basalt::core {
@@ -93,6 +96,34 @@ bool Verifier::capture(int T, std::string& err) {
         char dotp[160];
         std::snprintf(dotp, sizeof(dotp), "/tmp/basalt_dot_T%d_r%d.dot", T, tp_rank_);
         (void) cudaGraphDebugDotPrint(graph, dotp, cudaGraphDebugDotFlagsVerbose);
+    }
+    {   // v78 DIAG: reconcile baked head-node params (graph AND exec) with the live TpSync
+        size_t nn = 0;
+        if (cudaGraphGetNodes(graph, nullptr, &nn) == cudaSuccess && nn > 0 && nn < 4096) {
+            std::vector<cudaGraphNode_t> nodes(nn);
+            if (cudaGraphGetNodes(graph, nodes.data(), &nn) == cudaSuccess) {
+                for (cudaGraphNode_t nd : nodes) {
+                    cudaGraphNodeType ty{};
+                    if (cudaGraphNodeGetType(nd, &ty) != cudaSuccess || ty != cudaGraphNodeTypeKernel) continue;
+                    cudaKernelNodeParams kp{};
+                    if (cudaGraphKernelNodeGetParams(nd, &kp) != cudaSuccess) continue;
+                    const bool fin = basalt::model::tp_head_is_finish_kernel((const void*) kp.func);
+                    const bool psh = basalt::model::tp_head_is_push_kernel((const void*) kp.func);
+                    if (!fin && !psh) continue;
+                    const int i_ep = fin ? 9 : 7, i_sig = fin ? 10 : 8, i_arr = fin ? 11 : 9;
+                    void* g_ep = (kp.kernelParams && kp.kernelParams[i_ep]) ? *(void**) kp.kernelParams[i_ep] : nullptr;
+                    void* g_sig = (kp.kernelParams && kp.kernelParams[i_sig]) ? *(void**) kp.kernelParams[i_sig] : nullptr;
+                    // the exec copies node params verbatim at instantiate/update: graph params decide.
+                    void* x_ep = g_ep, *x_sig = g_sig;
+                    std::fprintf(stderr, "v78 NODE %s T=%d rank=%d graph{ep=%p sig=%p} live{ep=%p sig=%p arr=%p}\n",
+                                 fin ? "finish" : "push", T, tp_rank_, g_ep, g_sig,
+                                 tp_sync_ ? (void*) tp_sync_->head_epoch : nullptr,
+                                 tp_sync_ ? (void*) tp_sync_->head_sig : nullptr,
+                                 tp_sync_ ? (void*) tp_sync_->head_arrive : nullptr);
+                    std::fflush(stderr);
+                }
+            }
+        }
     }
     const cudaError_t ie = place_graph(exec_t, stale_t, graph, cudaGraphInstantiateFlagUseNodePriority) ? cudaSuccess : cudaGetLastError();
     cudaGraphDestroy(graph);
