@@ -286,7 +286,7 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
                  cudaMalloc((void**) &lr, 8) == cudaSuccess && cudaMemset(ep, 0, 8) == cudaSuccess &&
                  cudaMemset(ac, 0, 4) == cudaSuccess && cudaMemset(lr, 0, 8) == cudaSuccess &&
                  (!host && cudaMalloc((void**) &sig, 8) == cudaSuccess && cudaMemset(sig, 0, 8) == cudaSuccess &&
-                  cudaMalloc((void**) &hsig, 8) == cudaSuccess && cudaMemset(hsig, 0, 8) == cudaSuccess &&
+                  cudaHostAlloc((void**) &hsig, 8, cudaHostAllocMapped) == cudaSuccess && cudaMemset(hsig, 0, 8) == cudaSuccess &&
                   cudaMalloc((void**) &recv, (size_t) TpSync::kSlots * max_f32_elems * sizeof(float)) ==
                       cudaSuccess);
             if (ok && prompt && !host)   // the staging copy: VRAM under both links, the sums read it, not the region
@@ -322,14 +322,15 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
                 }
             }
             // the head's epoch pair on every rank (the verifier's LM head and the drafter's top-k lists both use it)
-            ok = ok && cudaMalloc((void**) &hep, 8) == cudaSuccess && cudaMalloc((void**) &har, 4) == cudaSuccess &&
-                 cudaMemset(hep, 0, 8) == cudaSuccess && cudaMemset(har, 0, 4) == cudaSuccess;
+            ok = ok && cudaHostAlloc((void**) &hep, 8, cudaHostAllocMapped) == cudaSuccess &&
+                 cudaHostAlloc((void**) &har, 4, cudaHostAllocMapped) == cudaSuccess &&
+                 cudaMemset(hep, 0, 8) == cudaSuccess && cudaMemset(har, 0, 4) == cudaSuccess;   // v86: pinned class
             if (ok && head) {   // rank 0's top-k inbox and the pair's head scratch
                 if (ok && !host && r == 0)
-                    ok = cudaMalloc((void**) &topk_d, topk) == cudaSuccess && cudaMemset(topk_d, 0, topk) == cudaSuccess;
+                    ok = cudaHostAlloc((void**) &topk_d, topk, cudaHostAllocMapped) == cudaSuccess && cudaMemset(topk_d, 0, topk) == cudaSuccess;
                 if (ok && r == 0)
-                    ok = cudaMalloc((void**) &r0arg, r0_bytes) == cudaSuccess &&
-                         cudaMalloc((void**) &rrow, rrow_bytes) == cudaSuccess &&
+                    ok = cudaHostAlloc((void**) &r0arg, r0_bytes, cudaHostAllocMapped) == cudaSuccess &&
+                         cudaHostAlloc((void**) &rrow, rrow_bytes, cudaHostAllocMapped) == cudaSuccess &&
                          cudaMemset(r0arg, 0, r0_bytes) == cudaSuccess && cudaMemset(rrow, 0, rrow_bytes) ==
                              cudaSuccess;
             }
