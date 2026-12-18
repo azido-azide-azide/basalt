@@ -833,17 +833,33 @@ bool Verifier::run_end(int32_t* out, std::string& err) {
     for (int t = 0; t < T && t < 2; ++t) {
         char tg[160];
         unsigned long long t_ep = 0, t_sig = 0;
-        unsigned t_ab = 0, t_to = 0;
+        unsigned t_ab = 0, t_to = 0, t_arr = 0, t_ra0 = 0, t_ra1 = 0;
+        long long t_mo0 = -1, t_mo1 = -1;
+        const void *t_epp = nullptr, *t_sigp = nullptr;
         if (tp_sync_ != nullptr) {
+            t_epp = (const void*) tp_sync_->head_epoch;
+            t_sigp = (const void*) tp_sync_->head_sig;
             if (tp_sync_->head_epoch)
                 (void) cudaMemcpy(&t_ep, tp_sync_->head_epoch, sizeof(t_ep), cudaMemcpyDeviceToHost);
             if (tp_sync_->head_sig)
                 (void) cudaMemcpy(&t_sig, tp_sync_->head_sig, sizeof(t_sig), cudaMemcpyDeviceToHost);
+            if (tp_sync_->head_arrive)
+                (void) cudaMemcpy(&t_arr, tp_sync_->head_arrive, sizeof(t_arr), cudaMemcpyDeviceToHost);
+            if (tp_sync_->head_row_arr) {
+                (void) cudaMemcpy(&t_ra0, tp_sync_->head_row_arr, sizeof(t_ra0), cudaMemcpyDeviceToHost);
+                (void) cudaMemcpy(&t_ra1, tp_sync_->head_row_arr + 1, sizeof(t_ra1), cudaMemcpyDeviceToHost);
+            }
             t_ab = tp_sync_->h_abort ? *tp_sync_->h_abort : 0u;
             t_to = tp_sync_->h_timeout ? *tp_sync_->h_timeout : 0u;
         }
-        std::snprintf(tg, sizeof(tg), "window pos=%lld T=%d lb=%d t=%d ep=%llu sig=%llu ab=%u to=%u",
-                      (long long) fl_.pos0, T, (int) lb_, t, t_ep, t_sig, t_ab, t_to);
+        if (m_out_ != nullptr) {
+            (void) cudaMemcpy(&t_mo0, m_out_, sizeof(int32_t), cudaMemcpyDeviceToHost);
+            (void) cudaMemcpy(&t_mo1, m_out_ + 1, sizeof(int32_t), cudaMemcpyDeviceToHost);
+        }
+        std::snprintf(tg, sizeof(tg),
+                      "window pos=%lld T=%d lb=%d t=%d ep=%llu sig=%llu ab=%u to=%u arr=%u ra=%u,%u mo=%lld,%lld epp=%llx sigp=%llx",
+                      (long long) fl_.pos0, T, (int) lb_, t, t_ep, t_sig, t_ab, t_to, t_arr, t_ra0, t_ra1,
+                      t_mo0, t_mo1, (unsigned long long) (uintptr_t) t_epp, (unsigned long long) (uintptr_t) t_sigp);
         v73_dump(tg, head_logits_ + (size_t) t * (size_t) n_vocab_, (int) n_vocab_, out[t]);
     }
     if (phase_.enabled) phase_.observe(reinterpret_cast<const int32_t*>(out), T);
