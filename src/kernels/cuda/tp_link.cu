@@ -5,6 +5,7 @@
 // TP pitfalls): a plain store to mapped memory leaves the data dirty in the writer's L2 and a fence does not evict
 // it - publish with st.global.wt, consume with ld.global.cg; a gpu-scope relay does not order a block's reads of a
 // host-memory inbox, so every block acquires the peer's flag at system scope itself before reading it.
+#include <unistd.h>
 #include "basalt/model/tp_link.hpp"
 
 #include "basalt/core/on_device.hpp"
@@ -393,10 +394,10 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
             (void) cudaMemcpy(&be, pair[r].head_epoch, sizeof(be), cudaMemcpyDeviceToHost);
             (void) cudaMemcpy(&ws, pair[r].head_sig, sizeof(ws), cudaMemcpyDeviceToHost);   // second read
             (void) cudaMemcpy(&we, pair[r].head_epoch, sizeof(we), cudaMemcpyDeviceToHost);
-            std::fprintf(stderr, "v82 SELFTEST rank=%d sig(wrote=%llu read=%llu,%llu) epoch(wrote=%llu read=%llu,%llu) sp=%p ep=%p\n",
-                         r, (unsigned long long) m, (unsigned long long) bs, (unsigned long long) ws,
-                         (unsigned long long) m, (unsigned long long) be, (unsigned long long) we,
-                         (void*) pair[r].head_sig, (void*) pair[r].head_epoch);
+            std::fprintf(stderr, "v87 SELFTEST rank=%d dev=%d pid=%d sig(wrote=%llu read=%llu,%llu) epoch(wrote=%llu read=%llu,%llu) sp=%p ep=%p\n",
+                         r, (int) pair[r].dev, (int) getpid(), (unsigned long long) m, (unsigned long long) bs,
+                         (unsigned long long) ws, (unsigned long long) m, (unsigned long long) be,
+                         (unsigned long long) we, (void*) pair[r].head_sig, (void*) pair[r].head_epoch);
             std::fflush(stderr);
         }
     }

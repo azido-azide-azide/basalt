@@ -25,6 +25,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <unistd.h>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -277,6 +278,11 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
         return false;
     }
     if (tp_sync_ != nullptr && getenv("BASALT_V83_MAGIC") != nullptr) basalt::model::tp_v85_seed(tp_sync_->head_epoch);
+    if (tp_sync_ != nullptr && getenv("BASALT_V87_PID") != nullptr) {
+        std::fprintf(stderr, "v87 LAUNCH rank=%d pid=%d T=%d ep=%p sig=%p\n", tp_rank_, (int) getpid(), T,
+                     (void*) tp_sync_->head_epoch, (void*) tp_sync_->head_sig);
+        std::fflush(stderr);
+    }
     {   // v83 DIAG: re-seed the head epoch words once, right before the first window launches,
         // from the same pointer the graphs read. READBACKs (tp_head.cu) show the kernel's view.
         static bool v83_seeded = false;
