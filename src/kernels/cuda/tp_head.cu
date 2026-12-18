@@ -26,8 +26,10 @@ __device__ __forceinline__ void publish_epoch(uint32_t expected_blocks, uint64_t
                                               uint64_t* head_epoch, uint64_t* peer_head_sig) {
     __threadfence_system();
     const uint32_t arrived = atomicAdd(head_arrive, 1u) + 1u;
-    printf("v80 PUBLISH arrived=%u exp=%u ep=%llu epo=%p sig=%p\n", arrived, expected_blocks,
-           (unsigned long long) ep, (void*) head_epoch, (void*) peer_head_sig);
+    printf("v80 PUBLISH arrived=%u exp=%u ep=%llu epo=%p sig=%p READBACK sig_now=%llu epo_now=%llu\n", arrived, expected_blocks,
+           (unsigned long long) ep, (void*) head_epoch, (void*) peer_head_sig,
+           (unsigned long long) *reinterpret_cast<const volatile uint64_t*>(peer_head_sig),
+           (unsigned long long) *reinterpret_cast<const volatile uint64_t*>(head_epoch));
     if (arrived == expected_blocks) {
         *head_arrive = 0u;
         *head_epoch = ep;
