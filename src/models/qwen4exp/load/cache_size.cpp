@@ -530,7 +530,12 @@ int cache_size(Context& context) {
             cudaDeviceSynchronize();
             size_t free_b = 0, total_b = 0;
             basalt::core::gpu_mem_info(&free_b, &total_b);
-            const int64_t want = (int64_t) o.vram_reserve_mib << 20;
+            // A2.6 floor guard: everything loaded after this point (draft head, later loads of the
+            // start, first-request arenas - the additions the auto line above prints) must fit under
+            // the reserve too, or the card ends below the serve safety floor and requests stall
+            // (12-17: an auto cache left 126 MiB free with a 700 MiB reserve; hc8 copies then hung).
+            const int64_t later_b = 640ll << 20;   // measured after-load loads (12-17: ~574 MiB with the 700/600 pair)
+            const int64_t want = ((int64_t) std::max(o.vram_reserve_mib, 128) << 20) + later_b;
             // Give free-memory accounting time to settle before giving back resident expert slots.
             for (int settle = 0; settle < 3 && (int64_t) free_b < want - (64ll << 20); ++settle) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(150));
