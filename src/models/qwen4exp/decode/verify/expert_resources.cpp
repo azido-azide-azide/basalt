@@ -65,6 +65,16 @@ bool Verifier::link_stamps(std::vector<unsigned long long>& out) {
     return cudaMemcpy(out.data(), link_st_, out.size() * 8, cudaMemcpyDeviceToHost) == cudaSuccess;
 }
 
+// The pair co-residency law (12-18 v68, t_9850e417): with gpu-mode tensor the resident peer
+// window kernel sits on the card that runs the OTHER RANK'S OWN window graphs.  Its v17 auto size
+// (one cooperative block per SM) left the launched graph ZERO entry-marker ticks for the whole
+// wait - the graphs ring the seq words the resident kernel waits, so both starved until the
+// +bound poison-exit, and nothing past the layer-0 pair step ever ran.  At 8 blocks the same
+// window decodes (SPIN climbs every layer, rings flow, tokens generate).  A gpu-mode peer card
+// hosts no graph and keeps its full-size grid - the cap applies only under ep_peer_graphs_ (set
+// by the TP-pair set_ep_peer sites), and --dm-peer-blocks overrides both paths verbatim.
+static constexpr int kDmPairPeerBlocks = 8;
+
 bool Verifier::dm_init(std::string& err) {
     using namespace basalt::kernels;
     const ModelGeometry& g = *g_;
@@ -312,6 +322,8 @@ bool Verifier::dm_init(std::string& err) {
         for (int64_t l = 0; tile_all && l < g.n_layers; ++l) tile_all = tile_format(l) == 40;
         d->ptile = tile_all;
         d->pblocks = ep_blocks_ > 0 ? ep_blocks_ : dec_moe_peer_blocks(d->pq2, gs_nk0_ > 0, d->ptile);
+    if (ep_blocks_ <= 0 && ep_peer_graphs_ && d->pblocks > kDmPairPeerBlocks)
+        d->pblocks = kDmPairPeerBlocks;
         if (d->ptile && !mapped((size_t) d->rings * d->xh_stride, (void**) &d->h_xh, (void**) &d->m_xh)) {
             err = "verify: device-planned MoE f16 rows";
             return false;

@@ -214,8 +214,8 @@ int Engine::init_verify() {
             }
             const std::vector<int32_t> res0 = vh.h_res != nullptr
                 ? std::vector<int32_t>(vh.h_res, vh.h_res + le) : std::vector<int32_t>{};
-            ver.set_ep_peer(tp.dev, tp.host_res, ptab_on_rank1, o.dm_peer_blocks);
-            tp.ver.set_ep_peer(0, res0, ptab_on_rank0, o.dm_peer_blocks);
+            ver.set_ep_peer(tp.dev, tp.host_res, ptab_on_rank1, o.dm_peer_blocks, /*peer_graphs=*/true);
+            tp.ver.set_ep_peer(0, res0, ptab_on_rank0, o.dm_peer_blocks, /*peer_graphs=*/true);
         }
         // --ep-mode ingraph: both ranks' decode windows combine their own experts in-graph and the
         // window's all-reduce sums the halves; no serving kernel launches on either rank.

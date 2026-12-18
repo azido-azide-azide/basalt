@@ -164,8 +164,9 @@ public:
     void set_peer(PeerExperts* peer) { peer_ = peer; }
     /// EP/TP2 doorbell: the peer tier is the other rank's expert shard — residency and blob
     /// addresses come from the TP structure (no PeerExperts tier; device 0 is not a legal tier).
-    void set_ep_peer(int dev, const std::vector<int32_t>& res, const std::vector<uint64_t>& ptab, int blocks) {
-        ep_dev_ = dev; ep_res_ = res; ep_ptab_ = ptab; ep_blocks_ = blocks;
+    void set_ep_peer(int dev, const std::vector<int32_t>& res, const std::vector<uint64_t>& ptab, int blocks,
+                     bool peer_graphs = false) {
+        ep_dev_ = dev; ep_res_ = res; ep_ptab_ = ptab; ep_blocks_ = blocks; ep_peer_graphs_ = peer_graphs;
     }
     /// EP/TP2 in-graph combine (--ep-mode ingraph): the decode windows' peer entries are computed by the
     /// peer rank's own window and summed by the window's all-reduce — no serving kernel launches and the
@@ -193,6 +194,9 @@ public:
     std::vector<int32_t> ep_res_;
     std::vector<uint64_t> ep_ptab_;
     int ep_blocks_ = 0;
+    // gpu-mode tensor: the peer card runs the peer rank's own window graphs beside the resident
+    // window kernel; dm_init then sizes that kernel to coexist (v68 law, t_9850e417).
+    bool ep_peer_graphs_ = false;
     bool ep_ingraph_ = false;
     bool ep_tier_ = false;
     std::vector<int8_t> ep_owner_;
