@@ -6,6 +6,7 @@
 #include "basalt/kernels/pdl.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 namespace basalt::core {
@@ -88,6 +89,11 @@ bool Verifier::capture(int T, std::string& err) {
         return false;
     }
     const bool updated = exec_t != nullptr && stale_t;
+    {   // v76 DIAG: which kernels did THIS rank capture into its T-window
+        char dotp[160];
+        std::snprintf(dotp, sizeof(dotp), "/tmp/basalt_dot_T%d_r%d.dot", T, tp_rank_);
+        (void) cudaGraphDebugDotPrint(graph, dotp, cudaGraphDebugDotFlagsVerbose);
+    }
     const cudaError_t ie = place_graph(exec_t, stale_t, graph, cudaGraphInstantiateFlagUseNodePriority) ? cudaSuccess : cudaGetLastError();
     cudaGraphDestroy(graph);
     if (ie != cudaSuccess) {

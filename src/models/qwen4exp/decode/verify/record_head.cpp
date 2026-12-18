@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include <cstdio>
 #include "record.hpp"
 #include "expert_plan.hpp"
 #include "basalt/models/qwen4exp/decode/verify.hpp"
@@ -25,6 +26,21 @@ using namespace verify_detail;
 
 bool Verifier::WindowRecorder::head() {
     using namespace basalt::kernels;
+    {   // v76 DIAG: which head branch this rank records for this window
+        const bool i8p = v_.head_ != nullptr && v_.head_->loaded() && v_.head_->i8p() != nullptr;
+        const bool topk_gate = v_.tp_sync_ != nullptr && v_.tp_rank_ == 0 && i8p &&
+            T <= basalt::model::TpSync::kHeadMaxT && v_.head_keep_d_ != nullptr &&
+            v_.tp_sync_->my_head_topk != nullptr;
+        std::fprintf(stderr, "v76 HEAD rank=%d T=%d batch=%d tp=%d i8p=%d planes=%d hs_two=%d hs_rows=%lld keep_d=%d tpw=%d mytopk=%d peer=%d -> topk=%d\n",
+                     v_.tp_rank_, T, v_.batch_rec_ ? 1 : 0, v_.tp_sync_ != nullptr ? 1 : 0, i8p ? 1 : 0,
+                     v_.head_ != nullptr && v_.head_->planes() ? 1 : 0, v_.hs_two_ ? 1 : 0,
+                     (long long) v_.hs_rows_, v_.head_keep_d_ != nullptr ? 1 : 0,
+                     v_.tp_head_w_ != nullptr ? 1 : 0,
+                     v_.tp_sync_ != nullptr && v_.tp_sync_->my_head_topk != nullptr ? 1 : 0,
+                     v_.tp_sync_ != nullptr && v_.tp_sync_->peer_head_topk != nullptr ? 1 : 0,
+                     topk_gate ? 1 : 0);
+        std::fflush(stderr);
+    }
     // ---- the head, T columns, and the argmax of each
     stamp(g.n_layers, 0);
     {
