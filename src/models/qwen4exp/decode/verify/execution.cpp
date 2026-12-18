@@ -276,6 +276,24 @@ bool Verifier::run_begin(int T, const int32_t* tokens, int64_t pos0, std::string
         if (tail) { release_gpu_waits(5000); (void) peer_released(); }
         return false;
     }
+    {   // v83 DIAG: re-seed the head epoch words once, right before the first window launches,
+        // from the same pointer the graphs read. READBACKs (tp_head.cu) show the kernel's view.
+        static bool v83_seeded = false;
+        if (!v83_seeded && tp_sync_ != nullptr && getenv("BASALT_V83_MAGIC") != nullptr && tp_sync_->head_epoch &&
+            tp_sync_->head_sig) {
+            v83_seeded = true;
+            const uint64_t m = 100ull;
+            (void) cudaMemcpy(tp_sync_->head_epoch, &m, sizeof(m), cudaMemcpyHostToDevice);
+            (void) cudaMemcpy(tp_sync_->head_sig, &m, sizeof(m), cudaMemcpyHostToDevice);
+            uint64_t bs = 0, be = 0;
+            (void) cudaMemcpy(&bs, tp_sync_->head_sig, sizeof(bs), cudaMemcpyDeviceToHost);
+            (void) cudaMemcpy(&be, tp_sync_->head_epoch, sizeof(be), cudaMemcpyDeviceToHost);
+            std::fprintf(stderr, "v83 SEED rank=%d ep=%p sig=%p readback ep=%llu sig=%llu\n", tp_rank_,
+                         (void*) tp_sync_->head_epoch, (void*) tp_sync_->head_sig,
+                         (unsigned long long) be, (unsigned long long) bs);
+            std::fflush(stderr);
+        }
+    }
     const cudaError_t le = cudaGraphLaunch(ar_off_ ? exec_nr_[T] : exec_[T], cs_);
     if (tp_rank_ == 1) {
         static bool once15 = false;
