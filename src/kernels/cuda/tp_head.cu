@@ -24,14 +24,15 @@ constexpr int kHeadBlk = 256;   // the head grids' block size; kHeadSub warps wo
 // gridDim-th one resets the counter, bumps head_epoch and releases the peer's head signal.
 __device__ uint64_t v85_epoch;   // v85 DIAG: same role, module memory (atomic-proven path)
 __device__ __forceinline__ void v97_wait_tags(const uint64_t* tags, int t, uint64_t ep,
-                                              const uint32_t* abort_f, uint32_t* timeout_f) {
+                                              const uint32_t* abort_f, uint32_t* timeout_f,
+                                              const uint64_t* sig) {
     const uint64_t t0 = clock64();
     uint32_t spins = 0;
     for (;;) {
         bool ready = true;
         for (int sq = 0; sq < TpSync::kHeadSub; ++sq)
-            if (ld_cg_u64(tags + (size_t) t * TpSync::kHeadSub + sq) != ep) { ready = false; break; }
-        if (ready) return;
+            if (ld_cg_u64(tags + (size_t) t * TpSync::kHeadSub + sq) < ep) { ready = false; break; }
+        if (ready || ld_cg_u64(sig) >= ep) return;   // v98: monotone tags, legacy sig as fallback gate
         if ((++spins & 1023u) == 0u &&
             (*reinterpret_cast<const volatile uint32_t*>(abort_f) != 0u || (clock64() - t0) > kTimeoutCycles)) {
             give_up(abort_f, timeout_f);
@@ -363,12 +364,12 @@ head_finish_kernel(float* __restrict__ head_logits, int32_t* __restrict__ m_out,
         if (s_last_row) {
             if (tid == 0) {
                 head_row_arr[t] = 0u;
-                v97_wait_tags(v97_tags, t, ep, abort_f, timeout_f);   // v97: content doorbell, not the sig
+                spin_wait_sys(head_sig, ep, abort_f, timeout_f);   // v98: legacy gate for the merge path (tags only guard the pick)
             }
             __syncthreads();
             if (warp == 0) {
                 uint64_t k = 0ull;
-                if (tid == 0) v97_wait_tags(v97_tags, t, ep, abort_f, timeout_f);   // v97
+                if (tid == 0) v97_wait_tags(v97_tags, t, ep, abort_f, timeout_f, head_sig);   // v98
                 __syncwarp();
                 if (lane < TpSync::kHeadSub) {
                     k = ld_cg_u64(head_r0_arg + (size_t) t * TpSync::kHeadSub + lane);
