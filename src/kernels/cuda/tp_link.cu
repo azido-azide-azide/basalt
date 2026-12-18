@@ -285,11 +285,14 @@ bool tp_sync_alloc(TpSync pair[2], int dev0, int dev1, uint64_t max_f32_elems, i
             const size_t rrow_bytes = (size_t) TpSync::kHeadMaxT * sizeof(uint32_t);
             ok = cudaMalloc((void**) &ep, 8) == cudaSuccess && cudaMalloc((void**) &ac, 4) == cudaSuccess &&
                  cudaMalloc((void**) &lr, 8) == cudaSuccess && cudaMemset(ep, 0, 8) == cudaSuccess &&
-                 cudaMemset(ac, 0, 4) == cudaSuccess && cudaMemset(lr, 0, 8) == cudaSuccess &&
-                 (!host && cudaMalloc((void**) &sig, 8) == cudaSuccess && cudaMemset(sig, 0, 8) == cudaSuccess &&
-                  cudaHostAlloc((void**) &hsig, 8, cudaHostAllocMapped) == cudaSuccess && cudaMemset(hsig, 0, 8) == cudaSuccess &&
-                  cudaMalloc((void**) &recv, (size_t) TpSync::kSlots * max_f32_elems * sizeof(float)) ==
-                      cudaSuccess);
+                 cudaMemset(ac, 0, 4) == cudaSuccess && cudaMemset(lr, 0, 8) == cudaSuccess;
+            // v91 FIX: the old chain ended with `&& (!host && ...)`, which made host mode ALWAYS fail the alloc.
+            if (ok && !host)
+                ok = cudaMalloc((void**) &sig, 8) == cudaSuccess && cudaMemset(sig, 0, 8) == cudaSuccess &&
+                     cudaHostAlloc((void**) &hsig, 8, cudaHostAllocMapped) == cudaSuccess &&
+                     cudaMemset(hsig, 0, 8) == cudaSuccess &&
+                     cudaMalloc((void**) &recv, (size_t) TpSync::kSlots * max_f32_elems * sizeof(float)) ==
+                         cudaSuccess;
             if (ok && prompt && !host)   // the staging copy: VRAM under both links, the sums read it, not the region
                 ok = cudaMalloc((void**) &stage, (size_t) (sliced_elems / 2) * sizeof(float)) == cudaSuccess;
             if (ok && prompt && !host)
