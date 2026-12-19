@@ -229,7 +229,28 @@ Session::ExpertCounts Session::expert_counts() const {
 std::vector<Session::CardExperts> Session::experts_by_card() const {
     if (m_.tp2()) return m_.tp_experts()->experts_by_card();
     core::ExpertTier* const t = m_.tier();
-    return core::tier_cards({&t, 1});
+    std::vector<Session::CardExperts> out = core::tier_cards({&t, 1});
+    // The card's fixed weight bytes, so the dash's residual wears its detail label instead of the lump: the
+    // main card counts the weights it holds, a peer card counts none (it holds experts only) - the same
+    // accounting qwen4exp's cards_experts does. A main card the tier leaves slot-less still reports its bytes.
+    bool home = false;
+    for (Session::CardExperts& c : out) {
+        if (c.device == m_.device()) {
+            c.weights_bytes = (int64_t) m_.weight_bytes();
+            home = true;
+        } else {
+            c.weights_bytes = 0;
+        }
+    }
+    if (!home) out.push_back({m_.device(), 0, 0, (int64_t) m_.weight_bytes()});
+    return out;
+}
+
+std::vector<Session::CardKv> Session::kv_by_card() const {
+    // Every cache the session maps now - its cells and its fixed state region - lives on its own card: the pool
+    // reserves them there and a peer card holds experts only. Mistral holds no KV floor (the pool refuses one),
+    // so there are no unmapped pages to add.
+    return {{m_.device(), pk_.backing()}};
 }
 
 bool Session::expert_map(int64_t& total, std::vector<uint8_t>& homes, std::vector<uint32_t>& routed) {
