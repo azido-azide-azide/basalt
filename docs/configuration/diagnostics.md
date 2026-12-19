@@ -74,6 +74,15 @@ Repeating a prompt later in a session can give a different result because earlie
 experts. To exclude adaptive swaps from an identity check, set `--adapt-swaps 0` and, for a peer tier,
 `--peer-adapt-swaps 0`.
 
+For `--reproducible` replays with a partially resident [adaptive expert tier](adaptive.md), check the expert
+cache slot count in the startup log. With [`--expert-cache auto`](index.md#expert-cache-and-memory), available
+VRAM can change that count between starts. For a fresh-start comparison, choose an explicit count that fits
+both runs and replay the same requests in the same order, one at a time.
+
+Repeating a prompt later in a session can give a different result because earlier requests may have moved
+experts. To exclude adaptive swaps from an identity check, set `--adapt-swaps 0` and, for a peer tier,
+`--peer-adapt-swaps 0`.
+
 On the Qwen4 request decode loop, `--decode-timing` prints `basalt decode timing` and `basalt decode host`.
 The first summarizes verify, commit/emit and drafting; the second breaks out host phases at the loop's timing
 marks. The `profile read` and `draft prof read` marks do little without `--profile`. Adaptive copy-worker
