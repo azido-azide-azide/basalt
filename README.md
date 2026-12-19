@@ -45,6 +45,13 @@ Download the [latest archive](https://github.com/jesdga95/basalt/releases/latest
 Extract it and install [uv](https://docs.astral.sh/uv/getting-started/installation/). Substitute your extracted folder name below.
 Run `uv sync` in the folder containing `pyproject.toml`, `uv.lock` and `serve/`.
 
+Use a **v0.8.0 or newer** prebuilt archive for the commands below. Replace `X.Y.Z` and the platform with the
+folder name you unpacked. Run `uv sync` in the folder containing `pyproject.toml`, `uv.lock` and `serve/`.
+If uv cannot find `pyproject.toml`, check whether you are inside `bin/` or one level above the extracted folder.
+
+The v0.7.3 archive ships `requirements.txt`. Follow the [v0.7.3 instructions](https://github.com/jesdga95/basalt/blob/v0.7.3/README.md#quick-start)
+for that release or extract the newer archive into a fresh folder. Copying individual files from main mixes versions.
+
 ```sh
 cd basalt-vX.Y.Z-linux-x64
 uv sync                                 # .venv with the packages uv.lock pins, and a Python 3.12-3.14 if the machine has none
