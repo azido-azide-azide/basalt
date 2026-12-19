@@ -407,8 +407,8 @@ bool tp2_shard_native(basalt::core::WeightTable& wt, const basalt::core::ModelGe
     uint64_t half_total = 0;
     std::vector<uint8_t> full, half;
     for (const std::string& name : names) {
-        const DenseI8::ShardKind kind = DenseI8::shard_kind_of(name);
-        if (kind == DenseI8::ShardKind::Replicate) continue;
+        const TpShardKind kind = shard_kind_of(name);
+        if (kind == TpShardKind::Replicate) continue;
         const WeightRef* ref = wt.find(name);
         // a row served from elsewhere (an int8 copy, the head) has no native block to slice
         if (ref == nullptr || ref->native_data == nullptr) continue;
@@ -420,24 +420,24 @@ bool tp2_shard_native(basalt::core::WeightTable& wt, const basalt::core::ModelGe
         int64_t in_sub = 0, out_sub = 0;
         bool columns = false;
         switch (kind) {
-            case DenseI8::ShardKind::RowGdnQkv:
+            case TpShardKind::RowGdnQkv:
                 if (qsa) continue;
                 runs = gdn_qkv_runs(sl);
                 in_sub = in;
                 out_sub = gdn_runs_len(runs);
                 break;
-            case DenseI8::ShardKind::RowGdnGate:
+            case TpShardKind::RowGdnGate:
                 if (qsa) continue;
                 runs = gdn_vhead_runs(sl, S);
                 in_sub = in;
                 out_sub = gdn_runs_len(runs);
                 break;
-            case DenseI8::ShardKind::RowHalf:
+            case TpShardKind::RowHalf:
                 runs.push_back(GdnRun{rank * (out / 2), out / 2});
                 in_sub = in;
                 out_sub = out / 2;
                 break;
-            case DenseI8::ShardKind::ColGdnOut:
+            case TpShardKind::ColGdnOut:
                 if (qsa) continue;
                 runs = gdn_vhead_runs(sl, S);
                 if (in % 256 != 0 || gdn_runs_len(runs) != in / 2 || !gdn_slice_aligned(sl, 256)) {
@@ -448,7 +448,7 @@ bool tp2_shard_native(basalt::core::WeightTable& wt, const basalt::core::ModelGe
                 out_sub = out;
                 columns = true;
                 break;
-            case DenseI8::ShardKind::ColHalf:
+            case TpShardKind::ColHalf:
                 if (in % 512 != 0 || (in / 2) % 256 != 0) {
                     err = "tp2_shard_native: " + name + " columns do not divide into 256-blocks";
                     return false;
