@@ -240,7 +240,24 @@ std::vector<Session::CardExperts> Session::experts_by_card() const {
     core::ExpertTier* const t = m_.tier();
     auto cards = core::tier_cards({&t, 1});
     if (cards.size() == 1) m_.experts()->report_copies(cards[0].slots, cards[0].bytes);
+    bool home = false;
+    for (Session::CardExperts& c : cards) {
+        if (c.device == m_.device()) {
+            c.weights_bytes = (int64_t) m_.weight_bytes();
+            home = true;
+        } else {
+            c.weights_bytes = 0;
+        }
+    }
+    if (!home) cards.push_back({m_.device(), 0, 0, (int64_t) m_.weight_bytes()});
     return cards;
+}
+
+std::vector<Session::CardKv> Session::kv_by_card() const {
+    // Every cache the session maps now - its cells and its fixed state region - lives on its own card: the pool
+    // reserves them there and a peer card holds experts only. Mistral holds no KV floor (the pool refuses one),
+    // so there are no unmapped pages to add.
+    return {{m_.device(), pk_.backing()}};
 }
 
 bool Session::can_resize() const {
