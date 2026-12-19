@@ -1,9 +1,11 @@
 #include "basalt/core/gpu_mem_info.hpp"
+#include "basalt/core/card_link.hpp"
 #include "basalt/core/device_copy.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
 #include "basalt/core/loader.hpp"
 #include "basalt/kernels/native_mmvq.hpp"
+#include "basalt/kernels/window_gemm.hpp"
 #include <cuda_runtime.h>
 #include "basalt/models/qwen4exp/decode/dflash2.hpp"
 #include "basalt/models/qwen4exp/decode/dmtp.hpp"
@@ -43,6 +45,7 @@ int weights(Context& context) {
     }
     // CUDA0's int8 projections: those of its layers (a layer split: those before the first stage's) and any outside a layer
     const DenseI8& dense_i8 = *context.dense_i8;
+    const bool tp_on = context.tp != nullptr && context.tp->active;
     const int64_t i8_hi = multi_gpu ? (*context.split_at)[0] : g.n_layers;
     uint64_t dense_bytes = 0, mtp_bytes = 0;
     basalt::core::NativeHead::Form head_form;
@@ -86,7 +89,7 @@ int weights(Context& context) {
             mtp_bytes + (multi_gpu ? (draft_head ? head_bytes : 0) : head_bytes) + df_bytes + dm_bytes;
         cuda0_fixed_bytes = pool_bytes + dense_bytes + head_bytes + (draft_head ? head_bytes : 0) + mtp_bytes + df_bytes +
                             dm_bytes +
-                            dense_i8.bytes(0, i8_hi, true) +
+                            (tp_on ? dense_i8.bytes_tp2(g) : dense_i8.bytes(0, i8_hi, true)) +
                             basalt::core::Verifier::hc8_plan_bytes(
                                 [&](const std::string& n) {
                                     return basalt::core::hc_fp8_loaded() ? n.rfind("blk.", 0) != 0 || std::atoll(n.c_str() + 4) < i8_hi
@@ -136,10 +139,29 @@ int weights(Context& context) {
         // the matrices held only as 8-bit copies are registered from the model file's table
         for (const std::string& n : hc8_names) {
             const basalt::core::WeightRef* r0 = wt.find(n);
-            const void* q = r0 ? basalt::core::hc8_table_adopt(n, nullptr, (int) r0->ne1, (int) r0->ne0, *context.reads) : nullptr;
-            if (q == nullptr || !wt.rebind(n, q)) {
-                basalt::log::error("basalt generate", "hc8: no 8-bit copy of %s", n.c_str());
+            if (r0 == nullptr) {
+                basalt::log::error("basalt generate", "hc8: row %s is not in the weight table before the 8-bit adopt", n.c_str());
                 return 1;
+            }
+            if (tp_on) {
+                // the bf16 anchor must be real data in the arena; TP2 never skips these rows
+                if (r0->data == nullptr) {
+                    basalt::log::error("basalt generate", "hc8: row %s has no data before the 8-bit adopt", n.c_str());
+                    return 1;
+                }
+                // TP2: keep the bf16 row as the fused read anchor (the caller passes w_down/w_up as
+                // bf16); adopt the int8 copy beside it, exactly like the _inject weights below.
+                if (basalt::core::hc8_table_adopt(n, (const uint16_t*) r0->data, (int) r0->ne1, (int) r0->ne0,
+                                                  *context.reads) == nullptr) {
+                    basalt::log::error("basalt generate", "hc8: no 8-bit copy of %s", n.c_str());
+                    return 1;
+                }
+            } else {
+                const void* q = basalt::core::hc8_table_adopt(n, nullptr, (int) r0->ne1, (int) r0->ne0, *context.reads);
+                if (q == nullptr || !wt.rebind(n, q)) {
+                    basalt::log::error("basalt generate", "hc8: no 8-bit copy of %s", n.c_str());
+                    return 1;
+                }
             }
         }
         for (const auto& kv : wt.all())   // the injections stay bf16 in the arena, with copies beside them
@@ -165,8 +187,8 @@ int weights(Context& context) {
     }
 
     // the projections' int8 form (meta.dense_i8): per tensor int8 codes [out][in] and FP32 row scales [out], CUDA0's
-    // layers' read into one block of VRAM
-    if (!dense_i8.empty()) {
+    // layers' read into one block of VRAM (or TP=2 sharded across rank 0 and rank 1)
+    if (!dense_i8.empty() && !tp_on) {
         const uint64_t bytes = dense_i8.bytes(0, i8_hi, true);
         void* block = nullptr;
         if (bytes > 0 && cudaMalloc(&block, bytes) != cudaSuccess) {
@@ -186,6 +208,134 @@ int weights(Context& context) {
             return 1;
         }
         basalt::log::info("basalt generate", "dense_i8: %.0f MiB of int8 projections", (double) bytes / 1048576.0);
+    }
+
+    // ---- 2-GPU Tensor Parallelism (gpu-mode tensor): pick the link (P2P or host memory), load Rank 1 weights, shard dense_i8 and
+    // GDN arena weights across Rank 0 and Rank 1, and switch `g` to the per-rank sharded geometry.
+    if (tp_on) {
+        auto& tp = *context.tp;
+        // rank 1's context spins on its waits and maps host memory, as rank 0's (an already created context keeps its
+        // flags: mapped host memory is always on with unified addressing)
+        const cudaError_t init = cudaInitDevice(tp.dev, cudaDeviceScheduleSpin | cudaDeviceMapHost, 0);
+        (void) cudaGetLastError();
+        if (init != cudaSuccess && init != cudaErrorSetOnActiveProcess) {
+            basalt::log::error("basalt generate", "gpu-mode tensor: CUDA%d could not start: %s", tp.dev, cudaGetErrorString(init));
+            return 1;
+        }
+        if (!basalt::kernels::tp_link_choose(0, tp.dev, o.tensor_link, tp.link, err)) {
+            basalt::log::error("basalt generate", "%s", err.c_str());
+            return 1;
+        }
+        // both ranks size their window products from rank 0's SM count: the same slices, so the same bits and
+        // workspace on two different cards
+        basalt::kernels::wgemm::plan_device(0);
+        if (tp.link == basalt::kernels::TpLink::P2P) {
+            for (const auto& [a, b] : {std::pair<int, int>{0, tp.dev}, std::pair<int, int>{tp.dev, 0}}) {
+                const basalt::core::OnDevice on(a);
+                const cudaError_t pe = cudaDeviceEnablePeerAccess(b, 0);
+                (void) cudaGetLastError();
+                if (pe != cudaSuccess && pe != cudaErrorPeerAccessAlreadyEnabled) {
+                    basalt::log::error("basalt generate", "gpu-mode tensor: CUDA%d could not open CUDA%d's memory: %s", a, b,
+                                       cudaGetErrorString(pe));
+                    return 1;
+                }
+            }
+        }
+        {
+            // the start line names both cards; with two different ones, the one with less memory bandwidth sets the
+            // pace of every step (each waits for the other at every all-reduce)
+            const auto& c0 = o.gpus.cards[0];
+            const auto& c1 = o.gpus.cards[1];
+            std::string pace;
+            if (c0.info.name != c1.info.name && c0.info.mem_gbps > 0 && c1.info.mem_gbps > 0)
+                pace = ", paced by " + (c0.info.mem_gbps < c1.info.mem_gbps ? c0 : c1).label;
+            basalt::log::info("basalt generate", "gpu-mode tensor: %s and %s link over %s%s%s", c0.label.c_str(),
+                              c1.label.c_str(), basalt::kernels::tp_link_name(tp.link),
+                              o.tensor_link.empty() ? "" : " (--diag-tensor-link)", pace.c_str());
+        }
+        {
+            const basalt::core::OnDevice on1(tp.dev);
+            if (cudaMalloc(&tp.arena, pool_bytes) != cudaSuccess ||
+                !tp.wt.load(pack_files, tp.arena, pool_bytes, err, skip.empty() ? nullptr : &skip, true, context.reads)) {
+                basalt::log::error("basalt generate", "TP=2 rank 1 weight arena: %s", err.empty() ? "cudaMalloc failed" : err.c_str());
+                return 1;
+            }
+            if (basalt::core::hc_fp8_loaded() &&
+                !basalt::core::hc_fp8_place(tp.wt, 0, g.n_layers, nullptr, *context.reads, err)) {
+                basalt::log::error("basalt generate", "TP=2 rank 1 hc_fp8: %s", err.c_str());
+                return 1;
+            }
+            if (!tp.dense.load(o.native_shards, tp.wt, err, true, 0, -1, nullptr, 0, context.reads)) {
+                basalt::log::error("basalt generate", "TP=2 rank 1 native dense: %s", err.c_str());
+                return 1;
+            }
+            if (!basalt::core::Verifier::prepare_hc8(tp.wt, g, *context.reads, err)) {
+                basalt::log::error("basalt generate", "TP=2 rank 1 hc8: %s", err.c_str());
+                return 1;
+            }
+            if (cudaStreamCreateWithFlags(&tp.stream, cudaStreamNonBlocking) != cudaSuccess) {
+                basalt::log::error("basalt generate", "TP=2 rank 1 stream creation failed");
+                return 1;
+            }
+        }
+        // Shard dense_i8 across Rank 0 and Rank 1.  A pack without the int8 copies (native fallback) has nothing
+        // to shard: its projections and hyper-connections are served from the native GGUF blocks both ranks hold.
+        const uint64_t bytes = dense_i8.empty() ? 0 : dense_i8.bytes_tp2(tp.g_full);
+        void* block0 = nullptr;
+        void* i8_q8_1_0 = nullptr;
+        if (bytes > 0 &&
+            (cudaMalloc(&block0, bytes) != cudaSuccess ||
+             cudaMalloc(&i8_q8_1_0, basalt::kernels::native_q8_1_bytes(8192)) != cudaSuccess)) {
+            basalt::log::error("basalt generate", "TP=2 rank 0 dense_i8: no room for %.0f MiB", (double) bytes / 1048576.0);
+            return 1;
+        }
+        if (bytes > 0) {
+            const basalt::core::OnDevice on1(tp.dev);
+            if (cudaMalloc(&tp.i8, bytes) != cudaSuccess ||
+                cudaMalloc(&tp.i8_q8_1, basalt::kernels::native_q8_1_bytes(8192)) != cudaSuccess) {
+                basalt::log::error("basalt generate", "TP=2 rank 1 dense_i8: no room for %.0f MiB", (double) bytes / 1048576.0);
+                return 1;
+            }
+        }
+        if (bytes > 0) {
+            if (!dense_i8.place_tp2_pair(*context.model_file, wt, (uint8_t*) block0, i8_q8_1_0,
+                                         tp.wt, (uint8_t*) tp.i8, tp.i8_q8_1, tp.g_full, *context.reads, err)) {
+                basalt::log::error("basalt generate", "%s", err.c_str());
+                return 1;
+            }
+        } else {
+            // Native-fallback pack (Path 1, 2026-12-13): no int8 copies to shard — slice the GGUF projection
+            // blocks themselves across the two ranks, each card keeping its own half at the sharded shape.
+            if (!tp2_shard_native(wt, tp.g_full, 0, err)) {
+                basalt::log::error("basalt generate", "TP=2 rank 0 native shard: %s", err.c_str());
+                return 1;
+            }
+            {
+                const basalt::core::OnDevice on1(tp.dev);
+                if (!tp2_shard_native(tp.wt, tp.g_full, 1, err)) {
+                    basalt::log::error("basalt generate", "TP=2 rank 1 native shard: %s", err.c_str());
+                    return 1;
+                }
+            }
+        }
+        // Switch geometry to sharded per-rank TP=2 dimensions
+        g = tp2_geometry(tp.g_full);
+        // Once the dense arenas land in place_start, D2D-slice the small GDN arena weights on both ranks and verify shapes
+        context.after->push_back([&wt, &tp, &g](std::string& e) {
+            if (!tp2_shard_arena_weights(wt, tp.g_full, 0, 0, tp.shard_buf0, e)) return false;
+            if (!tp2_shard_arena_weights(tp.wt, tp.g_full, 1, tp.dev, tp.shard_buf1, e)) return false;
+            if (!basalt::core::check_all(wt, g, e)) { e = "TP=2 rank 0 shape check: " + e; return false; }
+            if (!basalt::core::check_all(tp.wt, g, e)) { e = "TP=2 rank 1 shape check: " + e; return false; }
+            return true;
+        });
+        if (dense_i8.empty())
+            basalt::log::info("basalt generate", "TP=2: native GGUF fallback (pack has no dense_i8), GDN %lldK/%lldV, QSA %lldQ/%lldKV, shared_ff %lld",
+                              (long long) g.ssm_k_heads, (long long) g.ssm_v_heads,
+                              (long long) g.n_head, (long long) g.n_head_kv, (long long) g.ffn_width());
+        else
+            basalt::log::info("basalt generate", "TP=2: sharded dense_i8 (%.0f MiB/GPU), GDN %lldK/%lldV, QSA %lldQ/%lldKV, shared_ff %lld",
+                              (double) bytes / 1048576.0, (long long) g.ssm_k_heads, (long long) g.ssm_v_heads,
+                              (long long) g.n_head, (long long) g.n_head_kv, (long long) g.ffn_width());
     }
 
     // The fused hyper-connection read needs the layout where R lags by one pending write; the per-stage measurement
@@ -211,6 +361,16 @@ int weights(Context& context) {
             return 1;
         }
         basalt::kernels::mrope_table_set(d_mrope);
+        if (tp_on) {
+            const basalt::core::OnDevice on1(context.tp->dev);
+            if (cudaMalloc(&context.tp->mrope, mrope_host.size() * sizeof(int32_t)) != cudaSuccess ||
+                basalt::core::device_copy(context.tp->mrope, mrope_host.data(), mrope_host.size() * sizeof(int32_t),
+                                          cudaMemcpyHostToDevice) != cudaSuccess) {
+                basalt::log::error("basalt generate", "TP=2 rank 1: image position table failed");
+                return 1;
+            }
+            basalt::kernels::mrope_table_set(context.tp->mrope);
+        }
     }
     // before session_init: every graph captured from here on has the vector's kernels where it applies
     std::string cvec_summary = "0";
@@ -219,6 +379,13 @@ int weights(Context& context) {
         if (!cli::load_control_vectors(o, g, cvec_summary, ce)) {
             basalt::log::error("basalt generate", "control vector: %s", ce.c_str());
             return 2;
+        }
+        if (tp_on) {
+            const basalt::core::OnDevice on1(context.tp->dev);
+            if (!basalt::kernels::cvec_replicate(ce)) {
+                basalt::log::error("basalt generate", "TP=2 rank 1 control vector: %s", ce.c_str());
+                return 1;
+            }
         }
     }
     if (o.max_context < (int64_t) o.tokens.size() + o.max_new) {

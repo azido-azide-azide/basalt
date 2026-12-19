@@ -23,7 +23,8 @@ int layer_plan(Context& context) {
     // no VRAM of its own and this reserve is zero.  Only without a profile to fill a cache from do the buffers take a reserve, and then this estimate stands in for buffers that cannot be
     // priced exactly yet because the sessions do not exist.  `plan_lend` uses the exact `Prefill::bytes_needed` as
     // soon as it can.
-    const bool pf_borrow = !o.expert_profile.empty();   // (a dense model has no profile and no cache to borrow from)
+    const bool tp_on = context.tp != nullptr && context.tp->active;
+    const bool pf_borrow = !o.expert_profile.empty() && !tp_on;   // (a dense model or TP=2 does not borrow cache slots)
     // From 1024-token chunks the prompt path also holds a ring of whole expert blobs, which a split without borrowing
     // books here (without it the cards would fill and the draft head no longer fit).
     const int64_t split_ring_mib =
@@ -95,14 +96,19 @@ int layer_plan(Context& context) {
     // out and they are staged, copied and dropped right after the load.  A split keeps their bf16 form on every card, and
     // so does its reference with both stages on CUDA0 (--diag-gpu-same), so that the two read a prompt alike.
     std::set<std::string> hc8_names;
-    if (basalt::kernels::hc8_only() && !basalt::core::hc_fp8_loaded() && !multi_gpu && !*context.split_same) {
+    // TP2 without fp8: the staged fused read anchors on the bf16 rows (the caller passes w_down/w_up as
+    // bf16), so the blocks stay in the arena and weights.cpp only adopts the int8 copies beside them.
+    // Non-TP without fp8 (single): the 8-bit section replaces the bf16 rows (rebound in weights.cpp).
+    if (basalt::kernels::hc8_only() && !basalt::core::hc_fp8_loaded() &&
+        (tp_on || (!multi_gpu && !*context.split_same))) {
         for_each_index_name(pack_files.index, [&](const std::string& n) {
             const bool blk = n.rfind("blk.", 0) == 0 &&
                              (n.ends_with(".hc_attn_down.weight") || n.ends_with(".hc_attn_up.weight") ||
                               n.ends_with(".hc_ffn_down.weight") || n.ends_with(".hc_ffn_up.weight"));
             if (blk || n == "output_hc_down.weight" || n == "output_hc_up.weight") hc8_names.insert(n);
         });
-        for (const std::string& n : hc8_names) skip.insert(n);
+        if (!tp_on)
+            for (const std::string& n : hc8_names) skip.insert(n);
     }
     uint64_t pool_bytes = 0;
     if (!basalt::core::WeightTable::pool_bytes(pack_files, pool_bytes, err, skip.empty() ? nullptr : &skip)) {
