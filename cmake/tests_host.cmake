@@ -91,7 +91,9 @@ if(MSVC AND Python3_Interpreter_FOUND AND CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "^M
   set_tests_properties(windows_crt_imports_test PROPERTIES TIMEOUT 30)
 endif()
 
-if(MSVC AND Python3_Interpreter_FOUND)
+# An explicit dynamic runtime selection intentionally imports the redistributable DLLs.
+if(MSVC AND Python3_Interpreter_FOUND AND CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "^MultiThreaded"
+   AND NOT CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "DLL")
   basalt_cpu_test(NAME windows_crt_imports_test
                   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/platform/crt_imports_test.py
                           $<TARGET_FILE:basalt> $<TARGET_FILE:basalt-bench>
