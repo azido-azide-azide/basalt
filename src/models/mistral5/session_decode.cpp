@@ -121,13 +121,6 @@ std::vector<Session::CardExperts> Session::experts_by_card() const {
     return out;
 }
 
-std::vector<Session::CardKv> Session::kv_by_card() const {
-    // Every cache the session maps now - its cells and its fixed state region - lives on its own card: the pool
-    // reserves them there and a peer card holds experts only. Mistral holds no KV floor (the pool refuses one),
-    // so there are no unmapped pages to add.
-    return {{m_.device(), pk_.backing()}};
-}
-
 bool Session::expert_map(int64_t& total, std::vector<uint8_t>& homes, std::vector<uint32_t>& routed) {
     core::ExpertTier* const t = m_.tier();
     return core::tier_map({&t, 1}, total, homes, routed);
