@@ -119,6 +119,19 @@ def _launch_error_path(engine_bin, cwd, env=None) -> str:
         return fallback
     return fallback
 
+def _launch_error_path(engine_bin, cwd, env=None) -> str:
+    """Path to report when OSError has no filename (Windows CreateProcess): missing cwd if the binary exists, else engine_bin."""
+    fallback = os.fsdecode(engine_bin) if isinstance(engine_bin, (str, bytes, os.PathLike)) else str(engine_bin)
+    try:
+        if cwd and not os.path.isdir(cwd):
+            search_path = next((v for k, v in env.items() if k.upper() == "PATH"), "") if env is not None else None
+            if os.path.isfile(engine_bin) or shutil.which(engine_bin, path=search_path):
+                return os.fsdecode(cwd)
+    except (OSError, ValueError, TypeError):
+        return fallback
+    return fallback
+
+
 # A running request whose engine prints nothing for this long is out of step: the engine is ended and the request
 # fails. ProcessEngine.silence_s overrides it (0: wait forever).
 ENGINE_SILENCE_S = 300.0
