@@ -11,10 +11,9 @@ Upstream, plus the changes one deployment runs on top of it:
 - **Overlap pin** (`src/core/expert_source.cpp` + the loader's `LoadItem::on_range` hook): the
   host-registration pin runs beside the start load reads instead of after them (LandingPinner thread, ascending
   registered prefix, bulk-pin-identical RamPin at finish) — −8.7 s on a cold load.
-- **Prompt-path warm** (`src/models/qwen4exp/serve/serve.cpp`): the prompt path warms once at start, the
-  full-chunk pass only — boots stop pre-sweeping narrow-window gemm algos (~9 s); the first odd-width prompt
-  pays its own sweep. At this roll it re-lands onto upstream's own cap of oversized auto warm chunks
-  (#2483), so the single pass stays bounded.
+- **Prompt-path warm** (`src/models/qwen4exp/serve/serve.cpp`): keep one large-shape pass, not the half-width
+  pre-sweep (~9 s); upstream's short-read warmup remains, and the log reports the shapes actually read. At this
+  roll it re-lands onto upstream's cap of oversized auto warm chunks (#2483).
 - **Console figures** (`serve/service.py`, `serve/handler.py`, `serve/util/logbuf.py`, `serve/web/`): a P85 of
   the decode and prefill rates stands beside the Best (the hero figures' tooltips and the Requests panel),
   over best's own gates, and the log level filter counts every level over the server's lifetime and reads a
@@ -37,7 +36,7 @@ Upstream, plus the changes one deployment runs on top of it:
 
 Nothing else is changed.
 
-Synced to upstream `main` at `33d6bc80c` (2026-12-21) — **v0.10.0** plus the 427 commits after it (202 since the previous `a6feaf65c` sync): two-card **tensor parallelism** for `qwen4exp` (#2294/#2402), **Muse Glimmer 1.5**, the Mistral 5 Nano/Qwen4/DeepSeek kernel and serve updates, KV-pool and conversation fixes, Windows/lifeline fixes, the engine-version top bar, and refreshed community runs. This fork's dashboard (the bar splits, the P85, the lifetime level counts, the request-id chips, the split panel, the slot hover, the PCIe strip, the CUDA bar labels) rides upstream's single-page shell: the fork's `serve/web/` is a closed set carried verbatim, so upstream's own console evolution does not apply to it. `--load-threads` is re-carried as a table entry, `vision-threads` caps the CPU vision sidecar's workers, and the fork's engine additions (the page-locked expert complement's `on_range` pinner, the slot-hold exception for a full resend's `m == size`, the cards report's per-card fixed-weight and per-card KV fields) land at the rewritten sites. The BF16 PLE rows this fork pioneered shipped upstream in 0.3.1 ([#185](https://github.com/jesdga95/basalt/pull/185)), so that is not carried here any more.
+Synced to upstream `main` at `d26696721` (2026-12-23) — **v0.10.0** plus the 433 commits after `a6feaf65c` (231 since the previous `7d3716d6f` sync): Mistral 5 two-card tensor parallelism and kernel/serve updates, Qwen4 TP2/kernel fixes, Muse Glimmer, DeepSeek41, KV-pool and conversation fixes, Windows/lifeline fixes, the engine-version top bar, and refreshed community runs. This fork's dashboard (the bar splits, the P85, the lifetime level counts, the request-id chips, the split panel, the slot hover, the PCIe strip, the CUDA bar labels) rides upstream's single-page shell: the fork's `serve/web/` is a closed set carried verbatim, so upstream's own console evolution does not apply to it. `--load-threads` is re-carried as a table entry, `vision-threads` caps the CPU vision sidecar's workers, and the fork's engine additions (the page-locked expert complement's `on_range` pinner, the slot-hold exception for a full resend's `m == size`, the cards report's per-card fixed-weight and per-card KV fields) land at the rewritten sites. The BF16 PLE rows this fork pioneered shipped upstream in 0.3.1 ([#185](https://github.com/jesdga95/basalt/pull/185)), so that is not carried here any more.
 Basalt is a local inference engine for large language models: **Qwen3.8-Flash-Next**, **DeepSeek-V4.1-Flash**, **Qwen3.8-27B**, **Qwen4-35B-A3B**, **Qwen3.6-35B-A3B**, **Hy4-flash**, **Inkling 2 Mini**, **ERNIE-5.5-Flash**, **Gemma 4**, **GLM-5.3-Flash** and **Mistral 5 Nano**. It runs
 on an NVIDIA Blackwell GPU (sm_120) on Linux and Windows x64, and on the integrated Blackwell of the DGX Spark and the RTX Spark
 (Arm64, sm_121), with what does not fit in VRAM

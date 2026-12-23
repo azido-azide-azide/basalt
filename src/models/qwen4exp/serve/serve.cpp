@@ -244,15 +244,16 @@ void Engine::warm_prompt_path(Session& s) {
     int64_t n1 = std::min<int64_t>(chunk + 1, cap);
     // Keep the fork's single large-shape pass; upstream's short-read warmup is independent of the half-width pass.
     int64_t small = basalt::model::flag_default::short_read + 2;
+    int64_t read_n[2] = {n1, small};   // pass() may shrink a shape to fit the slot; report the shape actually read
     const bool warmed_small = df_on && !mtp_on && !multi_gpu && ver.zero_doorbell() &&
-                              o.short_read < small - 1 && small < n1 && pass(small);
-    const bool a = pass(n1);
+                              o.short_read < small - 1 && small < n1 && pass(read_n[1]);
+    const bool a = pass(read_n[0]);
     drive.d.usage = usage;
     cudaDeviceSynchronize();
     (void) cudaGetLastError();
     basalt::log::info("basalt serve", "prompt path warmup: %lld tokens (%s), short warmup %lld tokens in %.1f s",
-                      (long long) n1, a ? "read" : "skipped",
-                      (long long) (warmed_small ? small : 0),
+                      (long long) read_n[0], a ? "read" : "skipped",
+                      (long long) (warmed_small ? read_n[1] : 0),
                       std::chrono::duration<double>(Clock::now() - t0).count());
 }
 
