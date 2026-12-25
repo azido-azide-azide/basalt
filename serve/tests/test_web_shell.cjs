@@ -51,7 +51,7 @@ for (const [url, shown, hidden] of [["/", "console", "requests"], ["/api-monitor
   assert.equal(t.els["view-" + shown].hidden, false); assert.equal(t.els["foot-" + shown].hidden, false);
   assert.equal(t.els["view-" + hidden].hidden, true); assert.equal(t.els["foot-" + hidden].hidden, true);
   assert.equal(t.ctx.BTBar.page, shown);
-  assert.equal(t.doc.title, shown === "console" ? "Basalt" : "Basalt requests");
+  assert.equal(t.doc.title, shown === "console" ? "BasaltTP" : "Basalt requests");
   assert.equal(t.els["view-" + shown].focused, 0, "a cold load leaves focus alone");
 }
 
@@ -69,7 +69,7 @@ for (const [url, shown, hidden] of [["/", "console", "requests"], ["/api-monitor
   t.click("console");
   assert.equal(t.loc.pathname, "/");
   assert.deepEqual([t.n.console.start, t.n.console.stop, t.n.requests.start, t.n.requests.stop], [2, 1, 1, 1]);
-  assert.equal(t.doc.title, "Basalt");
+  assert.equal(t.doc.title, "BasaltTP");
   assert.equal(t.els["view-console"].focused, 1);
   // a click on the current view's own link neither pushes nor restarts
   const pushes = t.log.filter(x => x.startsWith("push")).length;
