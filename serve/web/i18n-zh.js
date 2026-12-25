@@ -442,6 +442,7 @@ window.BASALT_LOCALES.zh = {
   "requests.thDuration": "时长",
   "requests.thEndpoint": "端点",
   "requests.thId": "ID",
+  "requests.openInWindow": "打开此请求的窗口",
   "requests.thOutput": "输出",
   "requests.thPromptTok": "提示词 tok",
   "requests.thRate": "速率",

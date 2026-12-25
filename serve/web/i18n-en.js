@@ -442,6 +442,7 @@ window.BASALT_LOCALES.en = {
   "requests.thDuration": "Duration",
   "requests.thEndpoint": "Endpoint",
   "requests.thId": "ID",
+  "requests.openInWindow": "Open this request's window",
   "requests.thOutput": "Output",
   "requests.thPromptTok": "Prompt tok",
   "requests.thRate": "Rate",
