@@ -215,7 +215,19 @@ function openDist(kind) {
 }
 
 const q = (sorted, p) => sorted.length ? sorted[clamp(Math.ceil(sorted.length * p) - 1, 0, sorted.length - 1)] : null;
+// the Requests table's ids and the monitor's records live in different number spaces (engine rows vs record uuids);
+// a click resolves the record by endpoint, start time and duration, then opens that request's window
+async function openRequestWindow(d) {
+  const t = +d.t || 0, dur = d.dur ? +d.dur : null;
+  let recs = [];
+  try { recs = (await (await fetch("api/monitor")).json()).requests || []; } catch (err) { recs = []; }
+  const near = recs.filter(r => r.path === d.ep && (!d.m || !r.model || r.model === d.m)
+    && Math.abs((r.started_at || 0) - t) < 2 && (!dur || !r.finished_at || Math.abs(r.finished_at - (t + dur)) < 5))
+    .sort((a, b) => Math.abs((a.started_at || 0) - t) - Math.abs((b.started_at || 0) - t));
+  location.assign(near.length ? `api-monitor#${encodeURIComponent(near[0].id)}` : "api-monitor");
+}
 $("#p-req").addEventListener("click", e => {
+  const rid = e.target.closest(".rid"); if (rid) { openRequestWindow(rid.dataset); return; }
   const s = e.target.closest(".ereason"); if (!s || !s.dataset.msg) return;
   openModal(esc(BTI18N.t('modal.requestTitle', { id: s.dataset.id, time: clock((+s.dataset.t * 1000) || Date.now()) }))
     + (s.dataset.ep && s.dataset.ep !== "-" ? ` · ${esc(s.dataset.ep)}` : ""),

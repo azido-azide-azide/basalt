@@ -484,6 +484,7 @@ window.BASALT_LOCALES.ar = {
   "requests.thDuration": "المدة",
   "requests.thEndpoint": "المسار",
   "requests.thId": "المعرّف",
+  "requests.openInWindow": "افتح نافذة هذا الطلب",
   "requests.thModel": "النموذج",
   "requests.thOutput": "المخرجات",
   "requests.thPromptTok": "توكنات البرومبت",

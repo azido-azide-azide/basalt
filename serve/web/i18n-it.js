@@ -484,6 +484,7 @@ window.BASALT_LOCALES.it = {
   "requests.thDuration": "Durata",
   "requests.thEndpoint": "Endpoint",
   "requests.thId": "ID",
+  "requests.openInWindow": "Apri la finestra di questa richiesta",
   "requests.thModel": "Modello",
   "requests.thOutput": "Output",
   "requests.thPromptTok": "Tok prompt",

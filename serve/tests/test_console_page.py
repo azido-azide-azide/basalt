@@ -298,15 +298,16 @@ class RequestsByModel(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         html = json.loads(r.stdout)["table"]
         head = re.findall(r"<th[^>]*>([^<]*)</th>", html.split("</thead>")[0])
-        rows = [re.findall(r"<td[^>]*>(.*?)</td>", row) for row in re.findall(r"<tr[^>]*>(.*?)</tr>", html.split("<tbody>")[1])]
-        return head, rows
+        rows = [[re.sub(r"<[^>]+>", "", c) for c in re.findall(r"<td[^>]*>(.*?)</td>", row)]
+                for row in re.findall(r"<tr[^>]*>(.*?)</tr>", html.split("<tbody>")[1])]
+        return head, rows, html
 
     def test_two_models_each_run_its_own_running_row_and_every_row_names_its_model(self):
         live = {"state": "generating", "tok_s": 150.0, "generated": 70, "elapsed_s": 2.0,
                 "models": [{"model": "Alpha", "state": "generating", "tok_s": 90.0, "generated": 50, "elapsed_s": 2.0},
                            {"model": "Beta", "state": "generating", "tok_s": 60.0, "generated": 20, "elapsed_s": 1.0},
                            {"model": "Gamma", "state": "idle", "tok_s": None, "generated": None, "elapsed_s": None}]}
-        head, rows = self.table(live, self.REQS)
+        head, rows, html = self.table(live, self.REQS)
         self.assertEqual(head[:3], ["Time", "ID", "Model"])
         running = [r for r in rows if r[1] == "Running"]
         self.assertEqual([(r[2], r[-1]) for r in running], [("Alpha", "90.0"), ("Beta", "60.0")])   # each its own rate
@@ -316,9 +317,10 @@ class RequestsByModel(unittest.TestCase):
 
     def test_one_model_has_no_model_column_and_one_running_row(self):
         live = {"state": "generating", "tok_s": 90.0, "generated": 50, "elapsed_s": 2.0}
-        head, rows = self.table(live, [{k: v for k, v in r.items() if k != "model"} for r in self.REQS])
+        head, rows, html = self.table(live, [{k: v for k, v in r.items() if k != "model"} for r in self.REQS])
         self.assertNotIn("Model", head)
         self.assertEqual([(r[1], r[-1]) for r in rows], [("Running", "90.0"), ("r_0002", "61.5"), ("r_0001", "88.0")])
+        self.assertIn('class="rid"', html)   # the id reads as text but is a button: it opens that request's window
         self.assertTrue(all(len(r) == len(head) for r in rows))
 
 

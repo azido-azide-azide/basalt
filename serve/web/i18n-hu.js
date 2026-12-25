@@ -484,6 +484,7 @@ window.BASALT_LOCALES.hu = {
   "requests.thDuration": "Időtartam",
   "requests.thEndpoint": "Végpont",
   "requests.thId": "ID",
+  "requests.openInWindow": "A kérés ablakának megnyitása",
   "requests.thModel": "Modell",
   "requests.thOutput": "Kimenet",
   "requests.thPromptTok": "Prompt tok",

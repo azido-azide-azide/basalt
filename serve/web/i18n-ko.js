@@ -484,6 +484,7 @@ window.BASALT_LOCALES.ko = {
   "requests.thDuration": "소요 시간",
   "requests.thEndpoint": "엔드포인트",
   "requests.thId": "ID",
+  "requests.openInWindow": "이 요청의 창 열기",
   "requests.thModel": "모델",
   "requests.thOutput": "출력",
   "requests.thPromptTok": "프롬프트 토큰",
