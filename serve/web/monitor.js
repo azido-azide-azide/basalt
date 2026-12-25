@@ -233,6 +233,11 @@ async function refresh() {
     if (!active || mine !== round) return;
     records = m.requests; capacity = m.capacity; inFlight = m.in_flight;
     if (selected && !records.some(r => r.id === selected)) { selected = null; detail = null; }
+    if (!picked && typeof location !== "undefined" && location.hash && location.hash.length > 1) {   // deep link api-monitor#<id>: open that request, not the newest
+      const h = decodeURIComponent(location.hash.slice(1));
+      if (records.some(r => r.id === h)) { selected = h; picked = true; }
+      history.replaceState(null, "", location.pathname);
+    }
     if (!picked && records.length) { picked = true; if (!phone()) selected = records[0].id; }
     drawList(); drawFoot();
     if (selected && (!detail || live(detail))) await pull(selected); else drawDetail();
