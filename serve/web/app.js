@@ -1041,9 +1041,9 @@ function requestsPane(live, reqs, multi) {
       const reason = r.finish && r.finish !== "stop"
         ? ` · <span class="ereason" data-id="${esc(r.id)}" data-t="${r.t}" data-ep="${esc(r.path ? ep(r.path) : "-")}" data-msg="${esc(r.err || r.finish)}" tabindex="0" title="${esc(BTI18N.t('requests.clickExactMessage', { reason: r.err || r.finish }))}">${esc(shortReason(r.finish, r.err))}</span>`
         : "";
-      // the id opens that request's window in the Requests view (the monitor's records answer by endpoint + start + duration)
+      // the id opens that request's window in the Requests view (the monitor's records answer by endpoint + model + output tokens)
       const rid = !r.live && r.id
-        ? `<button type="button" class="rid" data-t="${r.t}" data-dur="${num(r.dur) ? r.dur : ""}" data-ep="${esc(r.path || "")}" data-m="${esc(r.model || "")}" title="${esc(BTI18N.t("requests.openInWindow", { id: r.id }))}">${esc(r.id)}</button>`
+        ? `<button type="button" class="rid" data-t="${r.t}" data-dur="${num(r.dur) ? r.dur : ""}" data-out="${num(r.out) ? r.out : ""}" data-ep="${esc(r.path || "")}" data-m="${esc(r.model || "")}" title="${esc(BTI18N.t("requests.openInWindow", { id: r.id }))}">${esc(r.id)}</button>`
         : esc(r.id);
       return `<tr${r.live ? ` class="live"` : ""}><td>${clock(r.t * 1000)}</td><td class="${odd}">${rid}${reason}</td>`
         + (multi ? `<td class="dim">${num(r.slot) ? esc(BTI18N.t('requests.slotLabel', { n: r.slot + 1 })) : "-"}</td>` : "")
@@ -1059,13 +1059,15 @@ function shortReason(finish, errMsg) {
   return core.length > 42 ? core.slice(0, 41) + "…" : core || finish;
 }
 // the Requests table's ids and the monitor's records live in different number spaces (engine rows vs record uuids);
-// a click resolves the record by endpoint, start time and duration, then opens that request's window
+// a click resolves the record by endpoint, model and output tokens (exact, poll-drift proof), duration measured
+// against the record's own start, and the start time only orders ties; then opens that request's window
 async function openRequestWindow(d) {
-  const t = +d.t || 0, dur = d.dur ? +d.dur : null;
+  const t = +d.t || 0, dur = d.dur ? +d.dur : null, out = d.out ? +d.out : null;
   let recs = [];
   try { recs = (await (await fetch("api/monitor")).json()).requests || []; } catch (err) { recs = []; }
   const near = recs.filter(r => r.path === d.ep && (!d.m || !r.model || r.model === d.m)
-    && Math.abs((r.started_at || 0) - t) < 2 && (!dur || !r.finished_at || Math.abs(r.finished_at - (t + dur)) < 5))
+    && (out == null || (r.usage && r.usage.completion_tokens) === out)
+    && (!dur || !r.finished_at || Math.abs(r.finished_at - ((r.started_at || 0) + dur)) < 3))
     .sort((a, b) => Math.abs((a.started_at || 0) - t) - Math.abs((b.started_at || 0) - t));
   location.assign(near.length ? `api-monitor#${encodeURIComponent(near[0].id)}` : "api-monitor");
 }
