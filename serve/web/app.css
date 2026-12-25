@@ -117,10 +117,41 @@ td, th, .v, .num { font-family: var(--font-mono); font-variant-numeric: tabular-
 .pp .mi.ld:disabled { opacity: 1; }
 .pp .mi .ic { color: var(--fg-3); }
 .pp .mi .tx { flex: 1; min-width: 0; display: grid; gap: 3px; }
-.pp .mi .tx > span { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
-.pp .mi.sub .tx { padding-inline-start: 12px; border-inline-start: 1px solid var(--line); }
-.pp .mi .ad { flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 4px; font: 400 var(--fs-label)/1 var(--font-mono); color: var(--fg-3); background: var(--basalt-800); }
-.pp .mi .ad.on { color: var(--accent); }
+.pp .fld button, .pp .mi.md .ib { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 3px; color: var(--fg-3); }
+.pp .fld button:hover, .pp .mi.md .ib:hover:not([aria-disabled]), .pp .mi.md .ib:focus-visible { color: var(--fg); background: var(--basalt-800); outline: none; }
+/* a model row's power and sleep icons: orange while loaded / asleep (hover keeps it), dimmed like any disabled control when they can't act */
+.pp .mi.md .ib.on, .pp .mi.md .ib.on:hover:not([aria-disabled]), .pp .mi.md .ib.on:focus-visible { color: var(--accent); }
+.pp .mi.md .ib[aria-disabled] { opacity: .5; cursor: default; }
+.pp .mi.md .ib .ic { color: inherit; }
+/* the model menu: a model a row, the rows divided; the name over its facts (context | cards | size | inputs, divided by
+   short rules), then the row's power and sleep icons (or an adapter label) at the right */
+.pp.mdl { width: 290px; padding: 4px 0; max-height: min(460px, calc(100 * var(--vh) - 90px)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--basalt-700) transparent; }   /* past about 8 models the list scrolls */
+@media (min-width: 761px) { .pp.mdl { width: max-content; min-width: 290px; max-width: 520px; } }
+.pp .mi.md { min-height: 50px; padding-top: 8px; padding-bottom: 8px; align-items: center; gap: 10px; color: var(--fg-2); }
+.pp .mi.md + .mi.md { position: relative; }
+.pp .mi.md + .mi.md::before { content: ""; position: absolute; left: 8px; right: 8px; top: -1px; height: 1px; background: var(--line-soft); }
+.pp .mi.md .tx { gap: 5px; }
+.pp .mi.md button.tx { text-align: left; }
+.pp .mi.md button.tx:focus-visible { outline: none; }
+.pp .mi.md button.tx:focus-visible .nm { color: var(--accent); }
+.pp .mi.md .nm { display: flex; align-items: center; gap: 6px; font-size: var(--fs-body); color: var(--fg); }
+.pp .mi.md .nm > span { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.pp .mi.md .nm .ci { display: inline-flex; flex: none; opacity: 0; color: var(--fg-3); transition: opacity .12s; }
+.pp .mi.md .nm .ci svg { width: 13px; height: 13px; }
+.pp .mi.md button.tx:hover .nm .ci, .pp .mi.md button.tx:focus-visible .nm .ci { opacity: 1; }
+.pp .mi.md button.tx.ok .nm .ci { opacity: 1; color: var(--ok); }
+.pp .mi.md .fx { display: flex; flex-wrap: nowrap; align-items: center; font: 400 var(--fs-label)/1 var(--font-mono); color: var(--fg-3); white-space: nowrap; }
+.pp .mi.md .fx > span + span { margin-left: 8px; padding-left: 8px; border-left: 1px solid var(--line); }
+.pp .mi.md .fx b { font-weight: 400; color: var(--fg-2); }
+.pp .mi.md .fx .mo { display: inline-flex; gap: 6px; align-items: center; }
+.pp .mi.md .fx .mo i { display: inline-flex; font-style: normal; }
+.pp .mi.md .fx .mo svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.pp .mi.md .ad { flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 4px; font: 400 var(--fs-label)/1 var(--font-mono); color: var(--fg-3); background: var(--basalt-800); }
+.pp .mi.md .ad.on { color: var(--accent); }
+.pp .mi.md.sub .tx { padding-inline-start: 12px; border-inline-start: 1px solid var(--line); }
+.pp .mi.md .fxw { position: relative; display: flex; }
+.pp .mi.md .fxw .fx.gone { visibility: hidden; }
+.pp .mi.md .fxw .fx.cp { position: absolute; left: 0; top: 0; bottom: 0; }
 .pp .mi.ld { color: var(--fg); }
 .pp .mi.ld .ic, .pp .mi.lg .ic { color: var(--fg); }
 .pp .mi.lg { min-height: 32px; padding-left: 34px; }

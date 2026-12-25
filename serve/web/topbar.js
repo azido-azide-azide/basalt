@@ -71,6 +71,10 @@ const BTBar = (function () {
   const ICO = {
     copy: `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 5.5V4.5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/><rect x="5.5" y="5.5" width="8" height="8" rx="2"/></svg>`,
     check: `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>`,
+    sleep: `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8.5h4.5L2 14h4.5M8.5 5H12L8.5 9H12M13 2h2l-2 2.6h2"/></svg>`,
+    power: `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v5.5"/><path d="M4.6 4.2a5 5 0 1 0 6.8 0"/></svg>`,
+    eye: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="1.5"/><circle cx="8.5" cy="10" r="1.5"/><path d="m4 17 5-4 4 3 3-2.5 4 3.5"/></svg>`,   // the landing page's Images icon
+    film: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="1.5"/><path d="m16 10.5 5-3v9l-5-3z"/></svg>`,   // and its Video icon
     eject: `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 10.5L8 3.5l4.5 7z"/><path d="M3.5 13.5h9"/></svg>`,
     globe: `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M2 8h12"/><path d="M8 2c1.9 1.8 2.6 3.8 2.6 6S9.9 12.2 8 14c-1.9-1.8-2.6-3.8-2.6-6S6.1 3.8 8 2z"/></svg>`,
     dots: `<svg width="16" height="4" viewBox="0 0 16 4" aria-hidden="true"><circle cx="2" cy="2" r="1.5" fill="currentColor"/><circle cx="8" cy="2" r="1.5" fill="currentColor"/><circle cx="14" cy="2" r="1.5" fill="currentColor"/></svg>`,
@@ -78,10 +82,12 @@ const BTBar = (function () {
 
   let top = null, page = "console", M = null, locked = false, seen = false, lastName = "", last = "";
   let open = null, confirm = false, copied = false, confirmTimer = 0, copyTimer = 0;
+  let copiedModel = null, modelCopyTimer = 0;
   // a load or unload in flight: one post per click, the control says so until the models list shows it took (the model loading
   // or loaded, or no longer loaded); a failed post restores the controls and the bar says so
   let pending = null, failed = null;
-  const ACT = { "v1/load": [t("ui.loadingEllipsis"), t("ui.loadFailed")], "v1/unload": [t("ui.unloading"), t("ui.unloadFailed")] };
+  const ACT = () => ({ "v1/load": [t("ui.loadingEllipsis"), t("ui.loadFailed")], "v1/unload": [t("ui.unloading"), t("ui.unloadFailed")],
+                       "sleep": [t("ui.goingToSleep"), t("ui.sleepFailed")], "wake": [t("ui.wakingUp"), t("ui.wakeFailed")] });
 
   function control(path, id) {
     if (pending) return;
@@ -93,7 +99,7 @@ const BTBar = (function () {
         if (!r.ok) throw new Error(await r.json().then(j => (j.error || {}).message, () => null) || `HTTP ${r.status}`);
         p.ok = true;           // the next reading of the models list settles it
       })
-      .catch(e => { if (pending === p) pending = null; failed = { text: `${ACT[path][1]}: ${e.message}`, until: Date.now() + 8000 }; render(); });
+      .catch(e => { if (pending === p) pending = null; failed = { text: `${ACT()[path][1]}: ${e.message}`, until: Date.now() + 8000 }; render(); });
   }
   // whether the models list shows the pending action took; a post that answered ok settles at the next reading anyway
   function settle(models) {
@@ -112,12 +118,38 @@ const BTBar = (function () {
     const m = models.find(x => x.status.value === "loaded" && !x.asleep)
       || models.find(x => x.status.value === "loaded" && x.parked_mib == null);
     if (!m) return { hidden: true };
-    if (pending) return { hidden: false, id: m.id, disabled: true, label: pending.path === "v1/unload" ? ACT["v1/unload"][0] : t("topbar.unloadModel"), title: "" };
+    if (pending) return { hidden: false, id: m.id, disabled: true, label: pending.path === "v1/unload" ? ACT()["v1/unload"][0] : t("topbar.unloadModel"), title: "" };
     const busy = live.state === "reading" || live.state === "generating" || live.queued > 0;
     return { hidden: false, id: m.id, disabled: busy, label: t("topbar.unloadModel"), title: busy ? t("models.requestRunningOrQueued") : t("models.unloadTitle", { id: m.id }) };
   }
 
   const startupFailed = () => (M && M.startup && M.startup.failed) || [];
+
+  function rowBusy(m, live) {
+    if (typeof m.running === "number") return m.running > 0 || m.queued > 0;
+    return m.id === ((M && M.engine) || {}).model && (live.state === "reading" || live.state === "generating" || live.queued > 0);
+  }
+
+  // a model row's icon buttons, each orange (on) while its state holds, its tooltip the action a click takes: power (loaded:
+  // Unload, which asks for its check first; else Load) and sleep (asleep: Wake up; else Sleep, off while not loaded). While the
+  // model serves, Unload and Sleep are off with the reason; while any load or control is in flight, every icon is off.
+  // A failed load can be tried again; a model the start-up checks refused can't, so its Load is off. An adapter entry has
+  // no power or sleep icon: it shares its base model's engine, so load, unload, sleep and wake act on the whole model.
+  function rowView(m, v) {
+    const st = m.status.value, loaded = st === "loaded", asleep = loaded && !!m.asleep, adapter = !!m.parent;
+    const pend = pending && pending.id === m.id ? pending.path : null, held = !!v.busy, busy = loaded && rowBusy(m, v.live || {});
+    const why = busy ? t("models.requestRunningOrQueued") : "";
+    const word = (path, label) => pend === path ? ACT()[path][0] : label;
+    const power = adapter ? null
+      : loaded ? { act: "unrow", on: true, off: held || busy, title: why || word("v1/unload", t("topbar.unload")) }
+      : { act: "rload", on: false, off: held || !(st === "unloaded" || (st === "failed" && !startupFailed().some(f => f.model === m.id))),
+          title: st === "loading" ? t("ui.loading") : word("v1/load", t("ui.load")) };
+    // a model parked in RAM wakes through a load, which swaps it in beside the others
+    const sleep = adapter ? null
+      : asleep ? { act: "rwake", on: true, off: held || busy, title: why || (pend === "v1/load" || pend === "wake" ? ACT().wake[0] : t("topbar.wakeModel")) }
+      : { act: "rsleep", on: false, off: held || !loaded || busy, title: loaded ? why || word("sleep", t("topbar.sleepModel")) : t("topbar.sleepModel") };
+    return { power, sleep };
+  }
 
   /* what the control shows: the model's name and a status word in the same line, in every state */
   function view() {
@@ -168,21 +200,33 @@ const BTBar = (function () {
   }
 
   /* ---- markup ---- */
-  const pp = (cls, body, label) => `<div class="pp${cls}" role="menu" aria-label="${esc(label)}">${body}</div>`;
+  const pp = (cls, body, label, role = "menu") => `<div class="pp${cls}" role="${role}" aria-label="${esc(label)}">${body}</div>`;
   function modelPop(v) {
     if (!v.models.length) return "";
     const rows = v.models.map(m => {
-      const st = m.status.value, go = !m.parent && (st === "unloaded" || (st === "failed" && !startupFailed().some(f => f.model === m.id)) || (st === "loaded" && !!m.asleep));
-      const on = m.id === v.name && st === "loaded" && !m.asleep, ctx = m.context_length ? t("topbar.ctx", { n: kt(m.context_length) }) : "";
-      // an adapter entry shares its base model's engine: the row carries no action of its own, so it stays
-      // disabled and a chip sits where the check would, lit while the adapter is loaded (upstream c39f1a0d0)
-      const tip = m.parent ? (m.status.error ? `${m.id} (adapter)\n${m.status.error}` : `${m.id} (adapter)`) : (m.status.error || "");
-      return `<button type="button" class="mi two${m.parent ? " sub" : ""}${on && !m.parent ? " ld" : ""}" role="menuitemradio" aria-checked="${on && !m.parent}" data-k="m:${esc(m.id)}" data-model="${esc(m.id)}"`
-        + `${go && !v.busy ? "" : " disabled"}${tip ? ` title="${esc(tip)}"` : ""}><span class="tx"><span>${esc(m.id)}</span>`
-        + `<small>${esc([ctx, rowWord(m)].filter(Boolean).join(" · "))}</small></span>${m.parent ? `<span class="ad${st === "loaded" ? " on" : ""}">adapter</span>` : on ? ICO.check : ""}</button>`;
+      const r = rowView(m, v), tip = m.status.error || rowWord(m);
+      // the facts line, short: context, cards, then an icon for each input beyond text;
+      // the KV type and slots go in the row's tooltip
+      const c = m.basalt || {}, ins = [...((m.architecture || {}).input_modalities || []), ...(c.video ? ["video"] : [])], f = (val, lab) => `<span><b>${esc(val)}</b>${lab ? ` ${esc(lab)}` : ""}</span>`;
+      const facts = [m.context_length ? f(kt(m.context_length), "") : "",
+        c.gpus ? f(String(c.gpus), t(c.gpus > 1 ? "topbar.factGpus" : "topbar.factGpu")) : "",
+        ins.includes("image") || ins.includes("video") ? `<span class="mo">${ins.includes("image") ? `<i title="${esc(t("topbar.factVision"))}">${ICO.eye}</i>` : ""}${ins.includes("video") ? `<i title="${esc(t("topbar.factVideo"))}">${ICO.film}</i>` : ""}</span>` : ""].filter(Boolean).join("");
+      const more = [c.kv ? `${t("topbar.factKv")} ${c.kv}` : "", c.slots ? `${c.slots} ${t("topbar.factSlots")}` : ""].filter(Boolean).join(" · ");
+      const cp = copiedModel === m.id;
+      // "Copied" lies over the facts line, which keeps its place, so the row does not move
+      const done = cp ? `<span class="fx cp">${esc(t("topbar.copied"))}</span>` : "";
+      const line = facts ? `<span class="fxw"><span class="fx${cp ? " gone" : ""}">${facts}</span>${done}</span>` : done;
+      const rowName = m.parent ? `${m.id} (adapter)` : m.id;
+      const tail = m.parent ? `<span class="ad${m.status.value === "loaded" ? " on" : ""}">adapter</span>` : `${r.power ? ib(m.id, r.power, ICO.power) : ""}${r.sleep ? ib(m.id, r.sleep, ICO.sleep) : ""}`;
+      const copyLabel = esc(`${m.id}, ${t("topbar.copyModelTitle")}`);
+      return `<div class="mi md${m.parent ? " sub" : ""}" role="group" title="${esc([rowName, tip, more].filter(Boolean).join("\n"))}" aria-label="${esc(`${rowName}, ${tip}`)}">`
+        + `<button type="button" class="tx${cp ? " ok" : ""}" data-k="rcopy:${esc(m.id)}" data-act="rcopy" data-id="${esc(m.id)}" title="${copyLabel}" aria-label="${copyLabel}">`
+        + `<span class="nm"><span>${esc(m.id)}</span><i class="ci">${cp ? ICO.check : ICO.copy}</i></span>${line}</button>${tail}</div>`;
     }).join("");
-    return pp("", rows, t("topbar.models"));
+    return pp(" mdl r", rows, t("topbar.models"), "dialog");
   }
+  const ib = (id, b, icon) => `<button type="button" class="ib${b.on ? " on" : ""}" data-k="${b.act}:${esc(id)}" data-act="${b.act}" data-id="${esc(id)}"`
+    + `${b.off ? ' aria-disabled="true"' : ""} title="${esc(b.title)}" aria-label="${esc(b.title)}">${icon}</button>`;
   function morePop(v) {
     const langs = Object.keys(BTI18N.names).map(c => `<button type="button" class="mi lg" role="menuitemradio" aria-checked="${c === BTI18N.lang}" data-k="l:${c}" data-lang="${c}">`
       + `<span class="tx">${esc(BTI18N.names[c])}</span>${c === BTI18N.lang ? ICO.check : ""}</button>`).join("");
@@ -244,14 +288,22 @@ const BTBar = (function () {
   }
 
   function onClick(e) {
-    const el = e.target.closest("[data-dd],[data-model],[data-lang],[data-act]");
+    const el = e.target.closest("[data-dd],[data-lang],[data-act]");
     if (!el) { if (!e.target.closest(".pp")) closeAll(); return; }
     if (el.getAttribute("aria-disabled") === "true" || el.disabled) return;
-    if (el.dataset.dd) { open = open === el.dataset.dd ? null : el.dataset.dd; confirm = false; clearTimeout(confirmTimer); render(); if (open) { const f = top.querySelector(".pp [aria-checked=true]:not(:disabled), .pp .mi:not(:disabled)"); if (f) f.focus(); } return; }
-    if (el.dataset.model) { open = null; render(); control("v1/load", el.dataset.model); return; }
+    if (el.dataset.dd) { open = open === el.dataset.dd ? null : el.dataset.dd; confirm = false; clearTimeout(confirmTimer); render(); if (open) { const f = top.querySelector(".pp [aria-checked=true]:not(:disabled), .pp button.mi:not(:disabled), .pp .ib:not([aria-disabled])"); if (f) f.focus(); } return; }
     if (el.dataset.lang) { BTI18N.setLang(el.dataset.lang); return; }
-    const a = el.dataset.act;
-    if (a === "ask") { confirm = true; clearTimeout(confirmTimer); confirmTimer = setTimeout(() => { confirm = false; render(); }, 3000); render(); const f = top.querySelector('[data-k="u:ok"]'); if (f) f.focus(); }
+    const a = el.dataset.act, id = el.dataset.id;
+    // a row's icon: the menu closes and the post goes (an unload is undone by loading again, so it does not ask)
+    if (a === "unrow" || a === "rload" || a === "rsleep" || a === "rwake") {
+      const m = M && (M.models || []).find(x => x.id === id);
+      open = null; render();
+      if (m) control(a === "unrow" ? "v1/unload" : a === "rload" || m.parked_mib != null ? "v1/load" : a === "rsleep" ? "sleep" : "wake", id);
+    }
+    else if (a === "rcopy") {
+      copyText(id).then(ok => { if (!ok) return; copiedModel = id; render(); clearTimeout(modelCopyTimer); modelCopyTimer = setTimeout(() => { copiedModel = null; render(); }, 1500); });
+    }
+    else if (a === "ask") { confirm = true; clearTimeout(confirmTimer); confirmTimer = setTimeout(() => { confirm = false; render(); }, 3000); render(); const f = top.querySelector('[data-k="u:ok"]'); if (f) f.focus(); }
     else if (a === "unload") {
       const u = M ? unloadView(M.models || [], M.live || {}) : { hidden: true };
       confirm = false; clearTimeout(confirmTimer); open = null; render();
@@ -267,7 +319,7 @@ const BTBar = (function () {
   function onKey(e) {
     if (e.key === "Escape") { if (open || confirm) { const k = open; closeAll(); const b = top.querySelector(`[data-dd="${k}"]`); if (b) b.focus(); } return; }
     if ((e.key === "ArrowDown" || e.key === "ArrowUp") && open) {
-      const items = [...top.querySelectorAll(".pp .mi:not(:disabled)")], i = items.indexOf(document.activeElement);
+      const items = [...top.querySelectorAll(".pp button.mi:not(:disabled), .pp .mi.md button.tx, .pp .ib")], i = items.indexOf(document.activeElement);
       if (!items.length) return;
       e.preventDefault();
       items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
