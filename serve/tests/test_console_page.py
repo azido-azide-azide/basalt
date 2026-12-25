@@ -397,6 +397,15 @@ vm.runInNewContext(fs.readFileSync(process.argv.slice(2).find(p => p.endsWith("a
   BTBar.update({ live: asleep, engine: { model: "A" }, models: idleAsleep });
   click({ dd: "model" });
   out.idleAsleepRows = rowsOf(hdr.innerHTML);
+  const withFailed = [
+    { id: "A", status: { value: "loaded" }, asleep: false },
+    { id: "C", status: { value: "failed", error: "not enough free VRAM" }, asleep: false },
+  ];
+  BTBar.update({ live: idle, engine: { model: "A" }, models: withFailed });
+  out.failedRows = rowsOf(hdr.innerHTML);                     // a failed load can be tried again: the row stays clickable
+  BTBar.update({ live: idle, engine: { model: "A" }, models: withFailed,
+                 startup: { state: "ready", failed: [{ model: "C", error: "no such file" }] } });
+  out.refusedRows = rowsOf(hdr.innerHTML);                    // refused by the start-up checks: the row stays disabled
   globalThis.out = out;`, Object.assign(ctx, { posts }));
 process.stdout.write(JSON.stringify(ctx.out));
 """
@@ -424,6 +433,8 @@ process.stdout.write(JSON.stringify(ctx.out));
         self.assertEqual((o["unloadIdleAsleep"]["hidden"], o["unloadIdleAsleep"]["id"], o["unloadIdleAsleep"]["disabled"]),
                          (False, "A", False))
         self.assertEqual(o["idleAsleepRows"][0], {"id": "A", "checked": "false", "disabled": False, "word": "Asleep"})
+        self.assertEqual([(r["id"], r["disabled"]) for r in o["failedRows"]], [("A", True), ("C", False)])   # a failed load can be tried again; the loaded row has no action
+        self.assertEqual([(r["id"], r["disabled"]) for r in o["refusedRows"]], [("A", True), ("C", True)])    # refused at start-up: stays off
 
 
 class LogStreamAndLevels(unittest.TestCase):
