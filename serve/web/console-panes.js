@@ -224,9 +224,9 @@ function requestsPane(live, reqs, multi) {
       const reason = r.finish && r.finish !== "stop"
         ? ` · <span class="ereason" data-id="${esc(r.id)}" data-t="${r.t}" data-ep="${esc(r.path ? ep(r.path) : "-")}" data-msg="${esc(r.err || r.finish)}" tabindex="0" title="${esc(BTI18N.t('requests.clickExactMessage', { reason: r.err || r.finish }))}">${esc(shortReason(r.finish, r.err))}</span>`
         : "";
-      // the id opens that request's window in the Requests view (the monitor's records answer by endpoint + start + duration)
+      // the id opens that request's window in the Requests view (the monitor's records answer by endpoint + model + output tokens)
       const rid = !r.live && r.id
-        ? `<button type="button" class="rid" data-t="${r.t}" data-dur="${num(r.dur) ? r.dur : ""}" data-ep="${esc(r.path || "")}" data-m="${esc(r.model || "")}" title="${esc(BTI18N.t("requests.openInWindow", { id: r.id }))}">${esc(r.id)}</button>`
+        ? `<button type="button" class="rid" data-t="${r.t}" data-dur="${num(r.dur) ? r.dur : ""}" data-out="${num(r.out) ? r.out : ""}" data-ep="${esc(r.path || "")}" data-m="${esc(r.model || "")}" title="${esc(BTI18N.t("requests.openInWindow", { id: r.id }))}">${esc(r.id)}</button>`
         : esc(r.id);
       return `<tr${r.live ? ` class="live"` : ""}><td>${clock(r.t * 1000)}</td><td class="${odd}">${rid}${reason}</td>`
         + (many ? `<td class="dim">${esc(r.model || "-")}</td>` : "")
