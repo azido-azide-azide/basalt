@@ -243,6 +243,7 @@ window.BASALT_LOCALES.zh = {
   "chat.statRate": "{n} tok/s",
   "chat.statTtft": "TTFT {n} ms",
   "topbar.console": "控制台",
+  "topbar.ctx": "上下文 {n}",
   "topbar.requests": "请求",
   "topbar.ready": "就绪",
   "topbar.selectModel": "选择模型",
