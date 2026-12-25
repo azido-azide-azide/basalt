@@ -61,6 +61,9 @@ td, th, .v, .num { font-family: var(--font-mono); font-variant-numeric: tabular-
 .brand { display: flex; align-items: center; gap: 11px; flex: none; }
 .brand img { width: 28px; height: 28px; display: block; }
 .wordmark { font: 700 22px/1 var(--font-sans); letter-spacing: -.035em; }
+/* the wordmark is the link back to Console: it lights up in the accent orange on hover/focus like every other clickable */
+.brand .wordmark { transition: color .12s; }
+.brand:hover .wordmark, .brand:focus-visible .wordmark { color: var(--accent); }
 /* the build tag: the version in a quiet chip, the bar's only box; the commit while hovered or focused and "Copied" after a click
    float in a small tip under it, out of the layout, in the popovers' surface */
 .top .ver { position: relative; flex: none; display: inline-flex; align-items: center; height: 20px; margin-inline-start: -8px; padding: 0 7px;
