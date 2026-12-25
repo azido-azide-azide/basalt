@@ -69,6 +69,7 @@ const BTBar = (function () {
   const isNum = v => typeof v === "number" && Number.isFinite(v);
   const key = () => BTLock.key();
   const ICO = {
+    down: `<svg class="ic dn" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg>`,
     copy: `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 5.5V4.5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/><rect x="5.5" y="5.5" width="8" height="8" rx="2"/></svg>`,
     check: `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>`,
     sleep: `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8.5h4.5L2 14h4.5M8.5 5H12L8.5 9H12M13 2h2l-2 2.6h2"/></svg>`,
@@ -254,11 +255,11 @@ const BTBar = (function () {
     const nm = v.name || (v.off ? lastName : "");
     const name = nm ? `<span class="mn${v.off ? " off" : ""}">${esc(nm)}</span>` : v.off ? "" : `<span class="mn off">${esc(t("topbar.selectModel"))}</span>`;
     const word = v.word ? `<span class="stx" data-s="${v.s}">${nm || !v.off ? "· " : ""}${esc(v.word)}</span>` : "";
-    const modelBtn = `<button type="button" class="t caret" data-k="model" data-dd="model" aria-haspopup="menu" aria-expanded="${open === "model"}"${v.off || !v.models.length ? " disabled" : ""}${v.tip ? ` title="${esc(v.tip)}"` : ""}>${name}${word}</button>`;
+    const modelBtn = `<button type="button" class="t" data-s="${v.s || "idle"}" data-k="model" data-dd="model" aria-haspopup="menu" aria-expanded="${open === "model"}"${v.off || !v.models.length ? " disabled" : ""} title="${esc(v.tip || name)}">${name}${word}${v.off || !v.models.length ? "" : ICO.down}</button>`;
     const n = !v.off && v.count > 0 ? `<span class="cnt">${v.count}</span>` : "";
     const cur = p => p === page ? ' aria-current="page"' : "";
     return `<a class="brand" href="./" data-view="console" data-k="brand"><img src="web/mark.svg" alt=""><span class="wordmark">Basalt</span></a><span class="sep"></span>`
-      + `<div class="dd"${open === "model" ? " data-open" : ""}>${modelBtn}${open === "model" ? modelPop(v) : ""}</div><span class="grow"></span>`
+      + `<div class="dd model"${open === "model" ? " data-open" : ""}>${modelBtn}${open === "model" ? modelPop(v) : ""}</div><span class="grow"></span>`
       + `<nav class="nav" aria-label="${esc(t("topbar.pages"))}"><a href="./" data-view="console"${cur("console")}>${esc(t("topbar.console"))}</a><a href="api-monitor" data-view="requests"${cur("requests")}>${esc(t("topbar.requests"))}${n}</a>`
       + `<button type="button" class="chatnav" data-act="chat" aria-expanded="${typeof BTChat !== "undefined" && !!BTChat && BTChat.isOpen()}" aria-controls="chat">${esc(t("topbar.chat"))}</button></nav>`
       + `<span class="sep"></span><div class="dd"${open === "share" ? " data-open" : ""}><button type="button" class="btn" data-k="share" data-dd="share" aria-haspopup="menu" aria-expanded="${open === "share"}">${esc(t("topbar.share"))}</button>${open === "share" ? sharePop(v) : ""}</div>`

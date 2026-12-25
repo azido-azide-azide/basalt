@@ -80,6 +80,16 @@ td, th, .v, .num { font-family: var(--font-mono); font-variant-numeric: tabular-
 .top .dd > .t:hover, .top .dd[data-open] > .t { background: var(--surface); }
 .top .dd > .t:disabled { cursor: default; }
 .top .dd > .t:disabled:hover { background: none; }
+/* the model list's trigger button wears upstream's pill: a state-coloured outline and the caret, placed where the fork places it */
+.top .dd.model { display: flex; flex: 0 1 auto; max-width: 260px; }
+.top .model > .t { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 0; height: 30px; padding: 0 10px; border: 1px solid var(--st); border-radius: 6px; font: 500 14px/1.2 var(--font-sans); color: var(--fg); white-space: nowrap; }
+.top .model > .t:disabled { cursor: default; }
+.top .model > .t[data-s="idle"] { --st: #2C353D; --st-on: var(--basalt-500); }
+.top .model > .t[data-s="online"] { --st: #5F6E1F; --st-on: #9DAF55; }
+.top .model > .t[data-s="loading"] { --st: #7D6A2A; --st-on: var(--warn); }
+.top .model > .t[data-s="offline"] { --st: #74343F; --st-on: #C4566B; }
+.top .model > .t:hover:not(:disabled), .top .model[data-open] > .t { border-color: var(--st-on); }
+.top .dn { flex: none; width: 14px; height: 14px; margin-inline-start: -3px; color: var(--fg-3); }
 .top .mn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .top .mn.off { color: var(--fg-3); }
 .top .stx { flex: none; margin-left: -5px; font: 400 13px/1 var(--font-sans); color: var(--fg-3); }
