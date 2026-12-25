@@ -558,6 +558,11 @@ window.BASALT_LOCALES.hu = {
   "modal.statP95": "p95",
   "modal.wordRequests": "requests",
   "requests.clickExactMessage": "{reason} · click for the exact message",
+  "hardware.pcie": "PCIe",
+  "hardware.inUse": "In use",
+  "static.main.splitResize": "Drag to resize the details panel (double click resets it)",
+  "ui.valAgo": "{rate} · {ago} s ago",
+  "ui.valNow": "{rate} · now",
 },
   states: {
   "idle": "Tétlen",

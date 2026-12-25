@@ -558,6 +558,11 @@ window.BASALT_LOCALES.es = {
   "modal.statP95": "p95",
   "modal.wordRequests": "solicitudes",
   "requests.clickExactMessage": "{reason} · clic para ver el mensaje exacto",
+  "hardware.pcie": "PCIe",
+  "hardware.inUse": "En uso",
+  "static.main.splitResize": "Arrastra para redimensionar el panel de detalles (doble clic para restablecer)",
+  "ui.valAgo": "{rate} · hace {ago} s",
+  "ui.valNow": "{rate} · ahora",
 },
   states: {
   "idle": "Libre",

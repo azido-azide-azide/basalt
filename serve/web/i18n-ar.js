@@ -558,6 +558,11 @@ window.BASALT_LOCALES.ar = {
   "modal.statP95": "p95",
   "modal.wordRequests": "requests",
   "requests.clickExactMessage": "{reason} · click for the exact message",
+  "hardware.pcie": "PCIe",
+  "hardware.inUse": "قيد الاستخدام",
+  "static.main.splitResize": "اسحب لتغيير حجم لوحة التفاصيل (انقر نقرًا مزدوجًا لإعادة الضبط)",
+  "ui.valAgo": "منذ {ago} ث · {rate}",
+  "ui.valNow": "الآن · {rate}",
 },
   states: {
   "idle": "خامل",

@@ -47,9 +47,24 @@ function lines(a, y, W = 100) {
 const poly = (pts, attrs) => `<polyline points="${pts.join(" ")}" fill="none" vector-effect="non-scaling-stroke" stroke-linejoin="round" ${attrs}/>`;
 const area = (pts, fill) => `<polygon points="${pts[0].split(",")[0]},100 ${pts.join(" ")} ${pts[pts.length - 1].split(",")[0]},100" fill="${fill}"/>`;
 const baseLine = `<line x1="0" y1="100" x2="100" y2="100" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
-function spark(a, max) {
+// the hardware charts' hover registry: hwSeries is rebuilt each draw (the pane builders register their series under
+// the chart's data-hw key); hwHover keeps the pointer's sample index across redraws, keyed the same way
+const hwSeries = new Map(), hwHover = new Map();
+const mb = v => num(v) ? v >= 1000 ? `${(v / 1000).toFixed(1)} GB/s` : `${Math.round(v)} MB/s` : "-";
+function spark2(a, b, max, key) {   // two series on one axis: rx filled in the accent, tx in grey
+  const y = v => 100 - Math.min(v, max) / max * 96 - 2;
+  // with a key the pair joins the hover overlay like every other hardware chart: both series ride one
+  // entry and the detail formats them the way the row's value cell does
+  if (key) hwSeries.set(key, { a, b, yf: y, unit: "", fmt: (v, w) => `${mb(v)} / ${mb(w)}` });
+  return `<div class="spark"${key ? ` data-hw="${key}"` : ""}><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}`
+    + lines(a, y).map(p => area(p, "rgba(255,122,61,.10)") + poly(p, `stroke="var(--accent)" stroke-width="1.4"`)).join("")
+    + lines(b, y).map(p => poly(p, `stroke="var(--fg-2)" stroke-width="1.4"`)).join("")
+    + `</svg></div>`;
+}
+function spark(a, max, key) {
   const segs = lines(a, v => 100 - Math.min(v, max) / max * 96 - 2);
-  return `<div class="spark"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}`
+  if (key) hwSeries.set(key, { a, yf: v => 100 - Math.min(v, max) / max * 96 - 2, unit: " MB/s", dec: 1 });
+  return `<div class="spark"${key ? ` data-hw="${key}"` : ""}><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}`
     + segs.map(p => area(p, "rgba(154,164,173,.08)") + poly(p, `stroke="var(--fg-2)" stroke-width="1.4"`)).join("") + `</svg></div>`;
 }
 // a hero chart: one 60 s line with its fill, and the top of the axis as the only tick
@@ -58,23 +73,63 @@ function miniChart(a, color, fill, shown) {
   const max = nice(Math.max(40, num(shown) ? shown : 0, ...a.filter(num)));
   const y = v => 100 - 3 - Math.min(v, max) / max * 90;
   return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" data-max="${max}">${baseLine}`
-    + lines(a, y).map(p => area(p, fill) + poly(p, `stroke="${color}" stroke-width="1.6"`)).join("") + `</svg><span class="tk">${tick(max)}</span>`;
+    + lines(a, y).map(p => area(p, fill) + poly(p, `stroke="${color}" stroke-width="1.6"`)).join("") + `</svg>`
+    + `<span class="tk">${tick(max)}</span><span class="tk mid">${tick(max / 2)}</span><span class="tk zero">0</span>`;
+}
+// the disk row's value cell: hidden but still holding its box, with an absolutely-positioned span carrying the
+// hovered speed in its place - the row's grid never reflows, like the default graphs' overlay
+function valNote(el, s) {
+  let vn = el._valNote;
+  if (!vn || !vn.isConnected) {
+    vn = el._valNote = document.createElement("span");
+    vn.className = "hv-val";
+    el._noteInto.parentElement.append(vn);
+  }
+  text(vn, s);
+  el._noteInto.style.visibility = "hidden";
 }
 // hover on a hero chart: a guide line, a dot and "412 tok/s · 23 s ago" at the sample under the pointer (mouse or touch). The
 // chart is redrawn on every poll, so the pointer's position is kept on the container and the overlay is put back after each draw.
-function hoverChart(el, a) {
-  el._a = a;
+// `el._unit` (hardware charts) swaps the tok/s label for "{rate}{unit} · ..."; `data-pin` keeps the detail in the
+// chart's corner instead of at the pointer; the detail steps aside the header text it crosses,
+// in a rate strip's legend or a hardware metric's row alike.
+// a pinned detail with a `_noteInto` (the .srow value cell) swaps that cell's text for the hovered speed instead
+function hoverChart(el, a, yf) {
+  el._a = a; el._yf = yf || null; el._pin = !!el.dataset.pin;   // pinned: the detail sits top-right over the max tick instead of riding the pointer
   const paint = () => {
     let g = el.querySelector(".hv");
     const svg = el.querySelector("svg"), i = el._i;
-    if (i == null || !svg) { if (g) g.remove(); return; }
+    const strip = el.closest(".strip"), met = strip ? null : el.closest(".sb-met"), head = strip || met, hq = strip ? ".sh > span" : met ? ".sb-row > span" : null;
+    if (i == null || !svg) { if (g) g.remove(); const nt0 = el.querySelector(".hv-note"); if (nt0) nt0.hidden = true; if (el._noteInto) { el._noteInto.style.visibility = ""; if (el._valNote) el._valNote.remove(); } if (head) head.querySelectorAll(hq + ".obstructed").forEach(s => s.classList.remove("obstructed")); return; }
     const v = a[i], max = +svg.dataset.max, x = i / (a.length - 1) * 100, ago = a.length - 1 - i;
     if (!g) { g = document.createElement("div"); g.className = "hv"; g.innerHTML = `<i></i><b></b><span></span>`; el.append(g); }
-    g.style.left = `calc((100% - 34px) * ${x / 100})`;
+    const sr = svg.getBoundingClientRect(), er = el.getBoundingClientRect();   // offsetLeft is an HTMLElement property - an svg has none
+    g.style.left = `${sr.left - er.left + sr.width * x / 100}px`;
     g.classList.toggle("flip", x > 60);
     g.classList.toggle("off", v == null);
-    g.children[1].style.top = v == null ? "" : `${100 - 3 - Math.min(v, max) / max * 90}%`;
-    text(g.children[2], v == null ? BTI18N.t('ui.hoverIdle', { ago }) : ago ? BTI18N.t('ui.rateAgo', { rate: fmt(v), ago }) : BTI18N.t('ui.rateNow', { rate: fmt(v) }));
+    g.children[1].style.top = v == null ? "" : `${el._yf ? el._yf(v) : 100 - 3 - Math.min(v, max) / max * 90}%`;
+    const rate = el._fmt ? el._fmt(v, el._b ? el._b[i] : null) : el._unit ? fmt(v, el._dec || 0) + el._unit : fmt(v);
+    const label = v == null ? BTI18N.t('ui.hoverIdle', { ago }) : ago ? BTI18N.t(el._unit ? 'ui.valAgo' : 'ui.rateAgo', { rate, ago }) : BTI18N.t(el._unit ? 'ui.valNow' : 'ui.rateNow', { rate });
+    if (el._pin && el._noteInto) {
+      text(g.children[2], "");
+      valNote(el, v == null ? "-" : rate);   // the row's value cell swaps to the hovered speed, box and all
+    } else if (el._pin) {
+      text(g.children[2], "");   // the pinned detail is anchored to the chart's corner, not to the guide
+      let nt = el.querySelector(".hv-note");
+      if (!nt) { nt = document.createElement("span"); nt.className = "hv-note"; el.append(nt); }
+      nt.textContent = label; nt.hidden = false;
+    } else text(g.children[2], label);
+    if (head) {   // only the header text the detail actually crosses steps aside - the rest of the line stays readable.
+      // the compare is against each span's TEXT box, not its element box: the legend span is flex:1 and its empty tail
+      // reaching under the detail must not hide the legend
+      const det = el._pin ? el.querySelector(".hv-note") : g.children[2];
+      const dr = det.getBoundingClientRect();
+      head.querySelectorAll(hq).forEach(s => {
+        const rg = document.createRange(); rg.selectNodeContents(s);
+        const hr = rg.getBoundingClientRect(); rg.detach();
+        s.classList.toggle("obstructed", !(dr.right < hr.left || dr.left > hr.right || dr.bottom < hr.top || dr.top > hr.bottom));
+      });
+    }
   };
   el._paint = paint;
   if (!el._hover) {
@@ -91,6 +146,15 @@ function hoverChart(el, a) {
   }
   paint();
 }
+// the short a strip is, the fewer y-axis numbers fit: the mid guide yields first, then 0 - the max and 0 never overlap
+function fitStrips() {
+  if (typeof document.querySelectorAll !== "function") return;   // the test stubs carry no document-level query
+  document.querySelectorAll(".strip .sc").forEach(sc => {
+    const h = sc.clientHeight; if (!h) return;
+    sc.classList.toggle("tight", h < 44);
+    sc.classList.toggle("bare", h < 26);
+  });
+}
 
 const big = n => !num(n) ? "-" : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : kt(n);
 const dur = ms => !num(ms) || ms <= 0 ? "-" : ms < 60000 ? BTI18N.t('ui.seconds', { n: Math.round(ms / 1000) }) : ms < 3600000 ? BTI18N.t('ui.minutes', { n: Math.round(ms / 60000) }) : BTI18N.t('ui.hours', { n: (ms / 3600000).toFixed(1) });
@@ -106,5 +170,5 @@ function heatAt(t) {
   return `rgb(${a[1].map((c, k) => Math.round(c + (b[1][k] - c) * f)).join(",")})`;
 }
 const heatTop = (best, v) => Math.max(400, Math.ceil((Math.max(best || 0, v || 0) * 1.1) / 100) * 100);
-return { $, clamp, num, fmt, p2, clock, gib, esc, html, text, title, kt, lim, tick, API, storeGet, storeSet, tail, stats, busyStats, nice, lines, poly, area, baseLine, spark, miniChart, hoverChart, big, dur, cached, usd, heatAt, heatTop };
+return { $, clamp, num, fmt, p2, clock, gib, esc, html, text, title, kt, lim, tick, API, storeGet, storeSet, tail, stats, busyStats, nice, lines, poly, area, baseLine, mb, spark, spark2, miniChart, hoverChart, fitStrips, hwSeries, hwHover, big, dur, cached, usd, heatAt, heatTop };
 })();

@@ -842,8 +842,9 @@ process.stdout.write(JSON.stringify(ctx.out));
         self.assertIn("<b>-</b>", o["hwHtml"])
         self.assertIn("<span>CCD 2</span>", o["hwHtml"])
         self.assertIn("<b>0%</b>", o["hwHtml"])
+        # the slice AND its drawn label carry the segment's name+bytes tooltip: the label names it fully on hover
         self.assertEqual(re.findall(r'title="([^"]+ [\d.]+ GiB)"', o["hwHtml"]),
-                         ["Experts 20.0 GiB", "Other 40.0 GiB", "Available 4.0 GiB"])
+                         ["Experts 20.0 GiB", "Other 40.0 GiB", "Available 4.0 GiB"] * 2)
         self.assertIn("<dt>Page cache</dt><dd>16.0", o["hwHtml"])
 
     def test_pricing_dialog_save_button_submits_form(self):

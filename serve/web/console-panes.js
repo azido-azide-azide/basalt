@@ -1,7 +1,7 @@
 "use strict";
 /* The Console's Slots and Requests pane builders: they turn the server's numbers into markup. Loaded after console-kit.js. */
 const BTConsolePanes = (() => {
-const { $, clamp, num, fmt, p2, clock, gib, esc, html, kt, lim, tick, API, tail, stats, busyStats, nice, lines, poly, baseLine, spark, big, dur, cached } = BTConsoleKit;
+const { $, clamp, num, fmt, p2, clock, gib, esc, html, kt, lim, tick, API, tail, stats, busyStats, nice, lines, poly, baseLine, spark, big, dur, cached, hoverChart, fitStrips } = BTConsoleKit;
 /* ---- Slots: 1 slot is one card across the panel, 2 side by side, 4 a 2x2 grid; past 4, two columns of compact rows ---- */
 const link = g => num(g.pcie_gen_max ?? g.pcie_gen) ? `Gen${g.pcie_gen_max ?? g.pcie_gen}${num(g.pcie_width) ? ` x${g.pcie_width}` : ""}` : "";
 const bar = f => `<div class="bar4"><i style="width:${(clamp(f || 0, 0, 1) * 100).toFixed(1)}%"></i></div>`;
@@ -109,14 +109,34 @@ function cellBlock(parts) {
   return `<svg class="cb" viewBox="0 0 ${(C * sx + sx / 2).toFixed(1)} ${((R - 1) * sy + h).toFixed(1)}" preserveAspectRatio="xMinYMax meet" aria-hidden="true">${g}</svg>`;
 }
 // the one chart that spans a card: the slot's decode rate over 60 s; tokens accepted per window as faint ticks under it (PENDING)
-function slotStrip(s, series, max) {
+function slotStrip(s, series, max, pin = true) {
   const A = tail(s.accept_hist || []).map(v => v > 0 ? v : null), amax = Math.max(1, ...A.filter(num));
   const y = v => 100 - 6 - Math.min(v, max) / max * 90;
   const ticks = A.map((v, i) => v == null ? "" : `<line x1="${(i / (A.length - 1) * 100).toFixed(2)}" x2="${(i / (A.length - 1) * 100).toFixed(2)}" y1="100" y2="${(100 - v / amax * 22).toFixed(1)}" stroke="var(--basalt-500)" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join("");
-  const run = s.is_processing, line = lines(series, y).map(p => poly(p, `stroke="${run ? "var(--accent)" : "var(--fg-3)"}" stroke-width="1.4"`)).join("");
+  const run = s.is_processing, pre = s.state === "prefill";   // only the strip whose metric is CURRENT goes accent; the other waits in grey
+  const line = lines(series, y).map(p => poly(p, `stroke="${run && !pre ? "var(--accent)" : run ? "var(--fg-2)" : "var(--fg-3)"}" stroke-width="1.4"`)).join("");
   const a = stats(A);
   return `<div class="strip"><div class="sh"><span>${esc(BTI18N.t('slots.decodeLast60Max', { max: tick(max) }))}</span><span>${a ? esc(BTI18N.t('slots.avgTokWindow', { avg: a.avg.toFixed(2) })) : ""}</span></div>`
-    + `<div class="sc"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}${ticks}${line}</svg></div></div>`;
+    + `<div class="sc" data-sc="dec"${pin ? ' data-pin="1"' : ""}><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" data-max="${max}">${baseLine}${ticks}${line}</svg>`
+    + `<span class="tk">${tick(max)}</span><span class="tk mid">${tick(max / 2)}</span><span class="tk zero">0</span></div></div>`;
+}
+// the strips' hover after every paint: cards are rebuilt each poll, so the overlay is re-bound to fresh elements.
+// a rebuild loses the element's hover index, which would blank the overlay until the pointer moves again: the index is
+// kept per slot and strip kind and re-painted onto the fresh element
+const stripHover = new Map();
+function bindStrips(scope, series, max) {
+  scope.querySelectorAll(".strip .sc[data-sc]").forEach(sc => {
+    const card = sc.closest("[data-slot]"); if (!card) return;
+    const id = +card.dataset.slot, a = series[id] || [];
+    if (a.length < 2) return;
+    hoverChart(sc, a, v => 100 - 6 - Math.min(v, max) / max * 90);
+    const key = id + ":dec";
+    const prev = stripHover.get(key);
+    if (prev != null && prev < a.length) { sc._i = prev; if (sc._paint) sc._paint(); }
+    const paint0 = sc._paint;
+    sc._paint = () => { paint0(); if (sc._i == null) stripHover.delete(key); else stripHover.set(key, sc._i); };
+  });
+  fitStrips();
 }
 function slotCard(s, series, reqs, max, size, want) {
   const run = s.is_processing, X = slotSections(s, series, reqs, size, want.pool), gap = "<section></section>";
@@ -125,7 +145,7 @@ function slotCard(s, series, reqs, max, size, want) {
     + `${X.where ? `<span class="sep">·</span><span>${esc(ep(X.where))}</span>` : ""}</header>`;
   // a section another slot shows and this one lacks keeps its column, empty, so the cards line up
   const body = X.request + X.context + (want.draft ? X.drafting || gap : "") + (want.hit ? X.experts || gap : "") + (size === "full" ? X.history : "");
-  return `<article class="scard ${size}${run ? "" : " idle"}">${head}<div class="secs" style="--secs:${want.cols}">${body}</div>${size === "quarter" ? "" : slotStrip(s, series, max)}</article>`;
+  return `<article class="scard ${size}${run ? "" : " idle"}" data-slot="${s.id}">${head}<div class="secs" style="--secs:${want.cols}">${body}</div>${size === "quarter" ? "" : slotStrip(s, series, max)}</article>`;
 }
 // no slot is up (no model, a load, sleep): the cards' layout, quiet
 function slotsDown(total) {
@@ -164,6 +184,7 @@ function drawSlots(all, allSeries, reqs, total, pool, replicas = []) {
   const draft = slots.some(drafts), hit = slots.some(s => s.hit != null);
   const want = { draft, hit, pool, cols: `repeat(${2 + draft + hit}, minmax(0, 1fr))${size === "full" ? " minmax(0, 1.3fr)" : ""}` };
   pane(`<div class="scards n${n}">${slots.map(s => slotCard(s, series[s.id], reqs, max, size, want)).join("")}</div>`);
+  bindStrips($("#p-slots"), series, max);
 }
 
 /* ---- Requests: queue and history | tokens per request | last and best, cache | totals ---- */

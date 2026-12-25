@@ -216,13 +216,35 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100
 .ch.big { height: auto; min-height: 140px; margin-top: var(--hgap); }
 .ch svg { position: absolute; left: 0; top: 0; width: calc(100% - 34px); height: 100%; overflow: visible; }
 .ch.big { touch-action: pan-y; }
-.ch .hv { position: absolute; top: 0; bottom: 0; width: 0; pointer-events: none; }
-.ch .hv i { position: absolute; left: 0; top: 0; bottom: 0; border-left: 1px solid var(--fg-3); }
-.ch .hv b { position: absolute; left: -3px; width: 7px; height: 7px; margin-top: -3px; border-radius: 50%; background: var(--accent); }
-.ch .hv.off b { display: none; }
-.ch .hv span { position: absolute; top: -20px; left: 8px; white-space: nowrap; font: var(--fs-meta)/1 var(--font-mono); color: var(--fg); }
-.ch .hv.flip span { left: auto; right: 8px; }
+.ch .hv, .strip .sc .hv, .sb-ch .hv, .spark .hv { position: absolute; top: 0; bottom: 0; width: 0; pointer-events: none; }
+.ch .hv i, .strip .sc .hv i, .sb-ch .hv i, .spark .hv i { position: absolute; left: 0; top: 0; bottom: 0; border-left: 1px solid var(--fg-3); }
+.ch .hv b, .strip .sc .hv b, .sb-ch .hv b, .spark .hv b { position: absolute; left: -3px; width: 7px; height: 7px; margin-top: -3px; border-radius: 50%; background: var(--accent); }
+.ch .hv.off b, .strip .sc .hv.off b, .sb-ch .hv.off b, .spark .hv.off b { display: none; }
+.ch .hv span, .strip .sc:not([data-pin]) .hv span, .sb-ch .hv span { position: absolute; top: -20px; left: 8px; white-space: nowrap; font: var(--fs-meta)/1 var(--font-mono); color: var(--fg); }
+.ch .hv.flip span, .strip .sc:not([data-pin]) .hv.flip span, .sb-ch .hv.flip span { left: auto; right: 8px; }
 .ch .tk { position: absolute; right: 0; top: 0; font: var(--fs-meta)/1 var(--font-mono); color: var(--fg-3); }
+/* three y-axis guides on the big graphs: max top, half way, zero on the baseline */
+.ch .tk.mid, .strip .sc .tk.mid { top: 50%; transform: translateY(-50%); }
+.strip .sh > span:first-child { flex: 1; }   /* the legend takes the room; the hover detail steps aside what it crosses */
+.ch .tk.zero { top: auto; bottom: -2px; }
+.strip .sc .tk.zero { top: auto; bottom: 0; }   /* inside .sc the plot IS the box - bottom:0 is the baseline */
+.strip { position: relative; }
+.strip .sc { margin-right: 34px; }
+/* the guides belong to the plot, not the header: anchored inside .sc and hung in its reserved margin
+   (anchoring to .strip stacked the max label on the header line - cramped) */
+.strip .sc .tk { position: absolute; right: -32px; top: 0; font: var(--fs-meta)/1 var(--font-mono); color: var(--fg-3); }
+.scards .strip .tk.mid { display: none; }   /* short card strips: max and 0 carry the scale, mid crowds */
+/* the pinned hover detail: the chart's corner, over the gutter or above the metric row - a label floating at the pointer
+   jumps around the plot and reads chaotic; the guide and the dot still follow the pointer */
+.strip .sc[data-pin] .hv span, .ch[data-pin] .hv span, .sb-ch[data-pin] .hv span, .spark[data-pin] .hv span { display: none; }
+.strip .sc .hv-note, .ch .hv-note, .sb-ch .hv-note { position: absolute; white-space: nowrap; text-align: right; font: var(--fs-meta)/1 var(--font-mono); color: var(--fg); pointer-events: none; }
+.strip .sc .hv-note { top: -17px; right: -32px; }
+.ch .hv-note { top: -17px; right: 0; }
+.sb-ch .hv-note { top: -17px; right: 0; }
+.strip .sh > span.obstructed, .sb-row > span.obstructed { visibility: hidden; }   /* the one header span the hover detail crosses steps aside; the rest of the line stays */
+/* and a short strip drops its axis numbers before they collide: the mid guide first, then the 0 - the max never moves */
+.strip .sc.tight .tk.mid { display: none; }
+.strip .sc.bare .tk.zero { display: none; }
 .bar4 { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--basalt-800); overflow: hidden; }
 .bar4 i { display: block; height: 100%; border-radius: 2px; background: var(--fg-2); transition: width .6s ease; }
 .map { position: relative; flex: 1; min-height: 160px; margin-top: var(--hgap); }
@@ -256,7 +278,13 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100
 .sw.ram::before { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 10'%3E%3Cpolygon points='4.5,.6 8.4,2.8 8.4,7.2 4.5,9.4 .6,7.2 .6,2.8' fill='%2312161A' stroke='%23A4AEB8' stroke-width='1.1'/%3E%3C/svg%3E"); clip-path: none; }
 
 /* ---------- the panel: tabs over a fixed-height body; its tables and the log scroll inside it ---------- */
-.panel { flex: none; height: clamp(360px, calc(40 * var(--vh)), 520px); display: flex; flex-direction: column; }   /* one height for every tab and state, capped: the hero takes the rest */
+/* the split grows the panel past its default; the clamp caps what a drag can reach: one height for
+   every tab and state, the hero takes the rest */
+.panel { flex: none; height: var(--panel-h, clamp(360px, calc(40 * var(--vh)), 520px)); display: flex; flex-direction: column; }
+/* the split grip between hero and panel: drag it to trade hero height for panel height; narrow windows keep the fixed panel */
+.split { flex: none; height: 13px; margin: -3px calc(var(--gut) * -1) 0; display: flex; align-items: center; justify-content: center; cursor: ns-resize; touch-action: none; }
+.split::before { content: ""; width: 40px; height: 3px; border-radius: 2px; background: var(--raised); transition: background .15s; }
+.split:hover::before, .split:focus-visible::before, .split.drag::before { background: var(--accent); }
 .tabs { flex: none; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); }
 #tabs { display: flex; gap: 2px; }
 .tabs button[data-t] { position: relative; display: flex; align-items: baseline; gap: 8px; padding: 13px 14px 12px; font: 500 var(--fs-ui)/1 var(--font-sans); color: var(--fg-2); white-space: nowrap; transition: color .15s; }
@@ -445,12 +473,13 @@ tr.live td { color: var(--accent); }
 .scard.half .kv.sm dt { overflow: hidden; text-overflow: ellipsis; }
 .pos { display: flex; align-items: flex-end; gap: 4px; height: 100%; }
 .pos i { flex: 1; min-height: 1px; background: var(--fg-3); border-radius: 2px 2px 0 0; transition: height .6s ease; }
-.strip { flex: 1 1 0; min-height: 30px; max-height: 150px; overflow: hidden; display: flex; flex-direction: column; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line-soft); }
+.strip { flex: 1 1 0; min-height: 66px; overflow: hidden; display: flex; flex-direction: column; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line-soft); }
 .strip .sh { flex: none; display: flex; justify-content: space-between; font: 400 var(--fs-meta)/1.3 var(--font-sans); color: var(--fg-3); }
-.strip .sc { position: relative; flex: 1; min-height: 0; margin-top: 6px; }
+.strip .sc { position: relative; flex: 1; min-height: 0; margin-top: 6px; touch-action: pan-y; }   /* the pane still scrolls from a touch on the plot */
 .strip .sc svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
-.scard.quarter .strip { margin-top: 8px; padding-top: 4px; }
+.scard.quarter .strip { margin-top: 8px; padding-top: 4px; min-height: 44px; }   /* four compact cards keep their small strip: their axis is hidden anyway */
 .scard.quarter .strip .sh { display: none; }
+.scard.quarter .strip .tk { display: none; }   /* axis guides only earn their space on the big graphs */
 table.mini { width: 100%; }
 table.mini th { padding: 0 8px 5px 0; }
 table.mini td.r, table.mini th.r { padding-right: 0; }
@@ -481,8 +510,9 @@ table.mini td { padding: 4px 8px 4px 0; line-height: 16px; border-top: 1px solid
 .ccd { display: grid; grid-template-columns: 52px 1fr 40px; align-items: center; gap: 10px; font: 400 var(--fs-meta)/1 var(--font-mono); color: var(--fg-3); }
 .ccd .bar4 { grid-column: auto; }
 .ccd b { text-align: right; color: var(--fg); font-weight: 500; }
-.srow { display: grid; grid-template-columns: 52px 1fr auto; align-items: center; gap: 10px; font: 400 var(--fs-meta)/1 var(--font-mono); color: var(--fg-3); }
+.srow { display: grid; grid-template-columns: 52px 1fr auto; align-items: center; gap: 10px; font: 400 var(--fs-meta)/1 var(--font-mono); color: var(--fg-3); position: relative; }
 .srow b { color: var(--fg); font-weight: 500; }
+.srow .hv-val { position: absolute; right: 0; top: 0; bottom: 0; display: flex; align-items: center; white-space: nowrap; pointer-events: none; font: 500 12px/1 var(--font-mono); color: var(--fg); }
 .dsk { position: relative; height: 26px; }
 .dsk .spark { position: absolute; inset: 0; }
 .gpus.rich.n2 { grid-template-columns: 1fr 1fr; gap: 48px; }
@@ -493,6 +523,7 @@ table.mini td { padding: 4px 8px 4px 0; line-height: 16px; border-top: 1px solid
 .gfoot { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; font: 400 var(--fs-meta)/1.3 var(--font-mono); color: var(--fg-3); }
 /* the GPU columns fit the panel without scrolling: shorter charts, tighter gaps */
 .hw .gpu { gap: 12px; }
+.hw .gpu > .gh, .hw .gpu > .vb, .hw .gpu > .cells, .hw .gpu > .srow { flex: none; }
 .hw .gch { gap: 10px; }
 .hw .sb-met { gap: 6px; }
 .hw .sb-ch { height: clamp(40px, calc(6 * var(--vh)), 90px); }   /* a deliberate chart height, a little taller on a big window */
@@ -560,6 +591,7 @@ a.tot { color: inherit; text-decoration: none; }
 @media (max-height: 760px), (max-width: 1180px) {
   body { height: auto; min-height: calc(100 * var(--vh)); }
   .panel { flex: none; height: 380px; }
+  .split { display: none; }
   .hero { flex: none; }
   .tail { position: sticky; bottom: 0; }
 }

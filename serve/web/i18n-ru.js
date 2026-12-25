@@ -558,6 +558,11 @@ window.BASALT_LOCALES.ru = {
   "modal.statP95": "p95",
   "modal.wordRequests": "запросов",
   "requests.clickExactMessage": "{reason} · нажмите, чтобы увидеть точное сообщение",
+  "hardware.pcie": "PCIe",
+  "hardware.inUse": "Используется",
+  "static.main.splitResize": "Перетащите, чтобы изменить размер панели подробностей (двойной щелчок сбрасывает)",
+  "ui.valAgo": "{rate} · {ago} с назад",
+  "ui.valNow": "{rate} · сейчас",
 },
   states: {
   "idle": "Простой",

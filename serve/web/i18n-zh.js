@@ -558,6 +558,11 @@ window.BASALT_LOCALES.zh = {
   "modal.statP95": "p95",
   "modal.wordRequests": "个请求",
   "requests.clickExactMessage": "{reason} · 点击查看确切消息",
+  "hardware.pcie": "PCIe",
+  "hardware.inUse": "使用中",
+  "static.main.splitResize": "拖动以调整详情面板大小（双击重置）",
+  "ui.valAgo": "{rate} · {ago} 秒前",
+  "ui.valNow": "{rate} · 当前",
   },
   states: {
   "idle": "空闲",

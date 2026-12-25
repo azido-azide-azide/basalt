@@ -50,12 +50,12 @@
     <div class="col dec">
       <div class="k" id="dec-k" data-i18n="static.main.decode">Decode</div>
       <div class="hd"><div class="v big" id="dec-v">-</div><div class="sub" id="dec-sub"></div></div>
-      <div class="ch big" id="dec-chart"></div>
+      <div class="ch big" id="dec-chart" data-pin="1"></div>
     </div>
     <div class="col pc">
       <div class="k" id="pre-k" data-i18n="static.main.prefill">Prefill</div>
       <div class="hd"><div class="v mid" id="pre-v">-</div><div class="sub" id="pre-sub"></div></div>
-      <div class="ch big" id="pre-chart"></div>
+      <div class="ch big" id="pre-chart" data-pin="1"></div>
     </div>
     <div class="none" id="none" hidden></div>
     <div class="col exp">
@@ -65,6 +65,7 @@
     </div>
   </section>
 
+  <div class="split" id="split" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Drag to resize the details panel (double click resets it)" data-i18n-aria-label="static.main.splitResize"></div>
   <!-- everything else: the panel under the hero takes the height the hero leaves; tables and the log scroll inside it -->
   <section class="panel" aria-label="Details" data-i18n-aria-label="static.main.details">
     <nav class="tabs" aria-label="Details" data-i18n-aria-label="static.main.details">

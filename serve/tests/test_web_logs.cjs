@@ -43,6 +43,7 @@ function makeEl(tag = "div") {
       return null;
     },
     querySelectorAll() { return []; },
+    closest() { return null; },   // the hover detail walks up to the strip or metric row; the stub has none
     addEventListener() {}, setAttribute() {}, removeAttribute() {}, hasAttribute: () => false,
   };
 }
