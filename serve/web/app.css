@@ -118,6 +118,9 @@ td, th, .v, .num { font-family: var(--font-mono); font-variant-numeric: tabular-
 .pp .mi .ic { color: var(--fg-3); }
 .pp .mi .tx { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .pp .mi .tx > span { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.pp .mi.sub .tx { padding-inline-start: 12px; border-inline-start: 1px solid var(--line); }
+.pp .mi .ad { flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 4px; font: 400 var(--fs-label)/1 var(--font-mono); color: var(--fg-3); background: var(--basalt-800); }
+.pp .mi .ad.on { color: var(--accent); }
 .pp .mi.ld { color: var(--fg); }
 .pp .mi.ld .ic, .pp .mi.lg .ic { color: var(--fg); }
 .pp .mi.lg { min-height: 32px; padding-left: 34px; }

@@ -172,11 +172,14 @@ const BTBar = (function () {
   function modelPop(v) {
     if (!v.models.length) return "";
     const rows = v.models.map(m => {
-      const st = m.status.value, go = st === "unloaded" || (st === "failed" && !startupFailed().some(f => f.model === m.id)) || (st === "loaded" && !!m.asleep);
+      const st = m.status.value, go = !m.parent && (st === "unloaded" || (st === "failed" && !startupFailed().some(f => f.model === m.id)) || (st === "loaded" && !!m.asleep));
       const on = m.id === v.name && st === "loaded" && !m.asleep, ctx = m.context_length ? t("topbar.ctx", { n: kt(m.context_length) }) : "";
-      return `<button type="button" class="mi two${on ? " ld" : ""}" role="menuitemradio" aria-checked="${on}" data-k="m:${esc(m.id)}" data-model="${esc(m.id)}"`
-        + `${go && !v.busy ? "" : " disabled"}${m.status.error ? ` title="${esc(m.status.error)}"` : ""}><span class="tx"><span>${esc(m.id)}</span>`
-        + `<small>${esc([ctx, rowWord(m)].filter(Boolean).join(" · "))}</small></span>${on ? ICO.check : ""}</button>`;
+      // an adapter entry shares its base model's engine: the row carries no action of its own, so it stays
+      // disabled and a chip sits where the check would, lit while the adapter is loaded (upstream c39f1a0d0)
+      const tip = m.parent ? (m.status.error ? `${m.id} (adapter)\n${m.status.error}` : `${m.id} (adapter)`) : (m.status.error || "");
+      return `<button type="button" class="mi two${m.parent ? " sub" : ""}${on && !m.parent ? " ld" : ""}" role="menuitemradio" aria-checked="${on && !m.parent}" data-k="m:${esc(m.id)}" data-model="${esc(m.id)}"`
+        + `${go && !v.busy ? "" : " disabled"}${tip ? ` title="${esc(tip)}"` : ""}><span class="tx"><span>${esc(m.id)}</span>`
+        + `<small>${esc([ctx, rowWord(m)].filter(Boolean).join(" · "))}</small></span>${m.parent ? `<span class="ad${st === "loaded" ? " on" : ""}">adapter</span>` : on ? ICO.check : ""}</button>`;
     }).join("");
     return pp("", rows, t("topbar.models"));
   }
