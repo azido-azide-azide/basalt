@@ -243,6 +243,7 @@ window.BASALT_LOCALES.ru = {
   "chat.statRate": "{n} ток/с",
   "chat.statTtft": "TTFT {n} мс",
   "topbar.console": "Консоль",
+  "topbar.ctx": "ctx {n}",
   "topbar.requests": "Запросы",
   "topbar.ready": "Готово",
   "topbar.selectModel": "Выберите модель",

@@ -243,6 +243,7 @@ window.BASALT_LOCALES.es = {
   "chat.statRate": "{n} tok/s",
   "chat.statTtft": "TTFT {n} ms",
   "topbar.console": "Consola",
+  "topbar.ctx": "ctx {n}",
   "topbar.requests": "Peticiones",
   "topbar.ready": "Listo",
   "topbar.selectModel": "Elige un modelo",

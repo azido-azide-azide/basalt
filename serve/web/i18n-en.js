@@ -243,6 +243,7 @@ window.BASALT_LOCALES.en = {
   "chat.statRate": "{n} tok/s",
   "chat.statTtft": "TTFT {n} ms",
   "topbar.console": "Console",
+  "topbar.ctx": "{n} ctx",
   "topbar.requests": "Requests",
   "topbar.ready": "Ready",
   "topbar.selectModel": "Select a model",
