@@ -233,7 +233,11 @@ function drawHero(live, hist, reqs, best, slots, total) {
   html($("#pre-v"), num(pre) ? `${fmt(pre)}<small>tok/s</small>` : "-");
   $("#pre-v").classList.toggle("idle", !livePre);
   $("#pre-v").style.color = livePre ? heatAt(Math.max(.56, clamp(pre / heatTop(bp && bp.tok_s, pre), 0, 1))) : "";
-  const pa = tail(hist.prefill_tok_s_mean).map(v => v > 0 ? v : v === 0 ? 0 : null);
+  // prefill series: engines that stream PP/PL progress lines feed hist.prefill_tok_s_mean directly;
+  // ones that do not (the community engine) leave it zero-filled, so rebuild the chart series from
+  // finished requests - each read bands ceil(prompt_ms) seconds ending at its completion (the
+  // 12-05f completion-backfill rule), zero-filled elsewhere (12-05l); a live read wins the last bucket.
+  const pa = prefillBuckets(reqs, hist, reading, pre);
   html($("#pre-chart"), miniChart(pa, livePre ? "var(--accent)" : "var(--fg-2)", "rgba(154,164,173,.08)", pre));
   hoverChart($("#pre-chart"), pa);
   const lp = r && num(r.prompt_tokens) ? { tokens: fmt(r.prompt_tokens), seconds: num(r.prompt_ms) ? (r.prompt_ms / 1000).toFixed(2) : null } : null;
@@ -887,6 +891,20 @@ $("#p-slots").addEventListener("keydown", e => {
 // one-second buckets: the delta of prefill_done while reading (capped - a cached prefix jumps through and
 // fakes 20k+ t/s), and on every prefill->decode flip the WHOLE read is backfilled as a band of
 // (prompt-reused)/prompt_ms per second - a 0.4 s prefill falls between two SSE ticks and would never show otherwise.
+function prefillBuckets(reqs, hist, reading, pre) {
+  const N = (tail(hist.prefill_tok_s_mean) || []).length || 60;
+  const out = new Array(N).fill(0);
+  const w0 = Date.now() / 1000 - N;
+  for (const r of reqs || []) {
+    if (!realRead(r) || !num(r.time)) continue;   // hero's gate: a cache-tail read has no rate worth showing
+    let rate = readRate(r);
+    if (rate > 6000) rate = 6000;
+    const b0 = Math.floor(r.time - r.prompt_ms / 1000 - w0), b1 = Math.floor(r.time - w0);
+    for (let b = Math.max(0, b0); b <= Math.min(N - 1, b1); b++) out[b] = Math.max(out[b], rate);
+  }
+  if (reading && num(pre) && pre > 0) out[N - 1] = Math.max(out[N - 1], pre);
+  return out;
+}
 const prefillHist = new Map(), prefillMark = new Map();
 function recordPrefill(M) {
   const now = Date.now(), sec = Math.floor(now / 1000);
