@@ -64,6 +64,9 @@ td, th, .v, .num { font-family: var(--font-mono); font-variant-numeric: tabular-
 /* the wordmark is the link back to Console: it lights up in the accent orange on hover/focus like every other clickable */
 .brand .wordmark { transition: color .12s; }
 .brand:hover .wordmark, .brand:focus-visible .wordmark { color: var(--accent); }
+/* The Requests table's id opens that request's window: reads as plain text until hover, then the accent orange */
+#p-req .rid { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+#p-req .rid:hover, #p-req .rid:focus-visible { color: var(--accent); text-decoration: underline; }
 .top .sep { width: 1px; height: 20px; background: var(--line); flex: none; }
 .top .nav { display: flex; gap: 20px; align-items: center; flex: none; }
 .top .nav a { font: 500 14px/1 var(--font-sans); color: var(--fg-3); padding: 8px 0; }

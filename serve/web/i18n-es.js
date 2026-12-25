@@ -442,6 +442,7 @@ window.BASALT_LOCALES.es = {
   "requests.thDuration": "Duración",
   "requests.thEndpoint": "Endpoint",
   "requests.thId": "ID",
+  "requests.openInWindow": "Abrir la ventana de esta solicitud",
   "requests.thOutput": "Salida",
   "requests.thPromptTok": "Tok prompt",
   "requests.thRate": "Tasa",

@@ -1041,7 +1041,11 @@ function requestsPane(live, reqs, multi) {
       const reason = r.finish && r.finish !== "stop"
         ? ` · <span class="ereason" data-id="${esc(r.id)}" data-t="${r.t}" data-ep="${esc(r.path ? ep(r.path) : "-")}" data-msg="${esc(r.err || r.finish)}" tabindex="0" title="${esc(BTI18N.t('requests.clickExactMessage', { reason: r.err || r.finish }))}">${esc(shortReason(r.finish, r.err))}</span>`
         : "";
-      return `<tr${r.live ? ` class="live"` : ""}><td>${clock(r.t * 1000)}</td><td class="${odd}">${esc(r.id)}${reason}</td>`
+      // the id opens that request's window in the Requests view (the monitor's records answer by endpoint + start + duration)
+      const rid = !r.live && r.id
+        ? `<button type="button" class="rid" data-t="${r.t}" data-dur="${num(r.dur) ? r.dur : ""}" data-ep="${esc(r.path || "")}" data-m="${esc(r.model || "")}" title="${esc(BTI18N.t("requests.openInWindow", { id: r.id }))}">${esc(r.id)}</button>`
+        : esc(r.id);
+      return `<tr${r.live ? ` class="live"` : ""}><td>${clock(r.t * 1000)}</td><td class="${odd}">${rid}${reason}</td>`
         + (multi ? `<td class="dim">${num(r.slot) ? esc(BTI18N.t('requests.slotLabel', { n: r.slot + 1 })) : "-"}</td>` : "")
         + `<td>${r.live ? "-" : esc(ep(r.path))}</td><td class="r">${num(r.dur) ? esc(BTI18N.t('ui.seconds', { n: r.dur.toFixed(1) })) : "-"}</td>${before(r.r)}<td class="r">${num(r.out) ? kn(r.out) : "-"}</td><td class="r">${num(r.tps) ? r.tps.toFixed(1) : "-"}</td>${after(r.r)}</tr>`;
     }).join("") + `</tbody></table>`;
@@ -1054,7 +1058,19 @@ function shortReason(finish, errMsg) {
   const core = (m ? m[1] : last).replace(/"/g, "");
   return core.length > 42 ? core.slice(0, 41) + "…" : core || finish;
 }
+// the Requests table's ids and the monitor's records live in different number spaces (engine rows vs record uuids);
+// a click resolves the record by endpoint, start time and duration, then opens that request's window
+async function openRequestWindow(d) {
+  const t = +d.t || 0, dur = d.dur ? +d.dur : null;
+  let recs = [];
+  try { recs = (await (await fetch("api/monitor")).json()).requests || []; } catch (err) { recs = []; }
+  const near = recs.filter(r => r.path === d.ep && (!d.m || !r.model || r.model === d.m)
+    && Math.abs((r.started_at || 0) - t) < 2 && (!dur || !r.finished_at || Math.abs(r.finished_at - (t + dur)) < 5))
+    .sort((a, b) => Math.abs((a.started_at || 0) - t) - Math.abs((b.started_at || 0) - t));
+  location.assign(near.length ? `api-monitor#${encodeURIComponent(near[0].id)}` : "api-monitor");
+}
 $("#p-req").addEventListener("click", e => {
+  const rid = e.target.closest(".rid"); if (rid) { openRequestWindow(rid.dataset); return; }
   const s = e.target.closest(".ereason"); if (!s || !s.dataset.msg) return;
   openModal(esc(BTI18N.t('modal.requestTitle', { id: s.dataset.id, time: clock((+s.dataset.t * 1000) || Date.now()) }))
     + (s.dataset.ep && s.dataset.ep !== "-" ? ` · ${esc(s.dataset.ep)}` : ""),
