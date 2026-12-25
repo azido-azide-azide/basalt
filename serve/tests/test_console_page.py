@@ -358,14 +358,18 @@ vm.runInNewContext(fs.readFileSync(process.argv.slice(2).find(p => p.endsWith("a
   out.unloadDuringSwap = BTBar.unloadView(parkedAndActive, loading);
   const handlers = {}, hdr = { innerHTML: "", addEventListener(k, f) { handlers[k] = f; }, contains: () => false, querySelector: () => null, querySelectorAll: () => [] };
   const click = dataset => handlers.click({ target: { closest: () => ({ dataset, getAttribute: () => null, disabled: false }), }, });
-  const rowsOf = h => [...h.matchAll(/<button type="button" class="[^"]*" role="menuitemradio" aria-checked="(\\w+)" data-k="[^"]*" data-model="(\\w+)"( disabled)?[^>]*><span class="tx"><span>\\w+<\\/span><small>([^<]*)<\\/small>/g)]
-    .map(m => ({ id: m[2], checked: m[1], disabled: !!m[3], word: m[4] }));
+  const rowsOf = h => h.split(/<div class="mi md\\b/).slice(1).map(r => ({
+    label: (r.match(/aria-label="([^"]*)"/) || [])[1],
+    icons: [...r.matchAll(/<button type="button" class="([^"]*)" data-k="[^"]*" data-act="([\\w-]+)" data-id="[^"]*"( aria-disabled="true")?/g)]
+      .map(m => [m[2], m[1].split(" ").includes("on") ? "on" : "", m[3] ? "off" : "go"].filter(Boolean).join(" ")),
+  }));
   BTBar.init(hdr, "console");
   BTBar.update({ live: idle, engine: { model: "B" }, models: parkedAndActive });
   click({ dd: "model" });
   out.rows = rowsOf(hdr.innerHTML);
-  out.postsAfterActiveClick = posts.length;                    // active B is a disabled row: nothing to click
-  click({ model: "A" });                                       // parked A: wakes via v1/load
+  out.menuHtml = hdr.innerHTML;
+  out.postsAfterActiveClick = posts.length;                    // opening the menu posts nothing
+  click({ act: "rwake", id: "A" });                            // parked A: its wake icon posts v1/load
   out.postsAfterParkedClick = posts.slice();
   BTBar.settle(parkedAndActive);                               // still asleep: stays pending
   out.pendingWhileAsleep = !!BTBar.state().pending;
@@ -413,6 +417,7 @@ vm.runInNewContext(fs.readFileSync(process.argv.slice(2).find(p => p.endsWith("a
   ];
   BTBar.update({ live: idle, engine: { model: "A" }, models: withAdapter });
   out.adapterHtml = hdr.innerHTML;                            // adapter rows: sub-indent, chip, no action of their own
+  out.adapterRows = rowsOf(hdr.innerHTML);
   globalThis.out = out;`, Object.assign(ctx, { posts }));
 process.stdout.write(JSON.stringify(ctx.out));
 """
@@ -426,9 +431,10 @@ process.stdout.write(JSON.stringify(ctx.out));
         self.assertEqual((o["unloadActive"]["hidden"], o["unloadActive"]["id"], o["unloadActive"]["disabled"]), (False, "B", False))
         self.assertTrue(o["unloadDuringSwap"]["hidden"])
         self.assertEqual(o["rows"], [
-            {"id": "A", "checked": "false", "disabled": False, "word": "Asleep"},
-            {"id": "B", "checked": "true", "disabled": True, "word": "Loaded"},
+            {"label": "A, Asleep", "icons": ["rcopy go", "unrow on go", "rwake on go"]},
+            {"label": "B, Loaded", "icons": ["rcopy go", "unrow on go", "rsleep go"]},
         ])
+        self.assertIn('data-act="rcopy" data-id="B" title="B, Copy model name"', o["menuHtml"])
         self.assertEqual(o["postsAfterActiveClick"], 0)
         self.assertEqual(o["postsAfterParkedClick"], [{"path": "v1/load", "body": {"model": "A"}}])
         self.assertTrue(o["pendingWhileAsleep"])
@@ -439,14 +445,21 @@ process.stdout.write(JSON.stringify(ctx.out));
         self.assertIn("Select a model", o["onlyParkedState"])
         self.assertEqual((o["unloadIdleAsleep"]["hidden"], o["unloadIdleAsleep"]["id"], o["unloadIdleAsleep"]["disabled"]),
                          (False, "A", False))
-        self.assertEqual(o["idleAsleepRows"][0], {"id": "A", "checked": "false", "disabled": False, "word": "Asleep"})
-        self.assertEqual([(r["id"], r["disabled"]) for r in o["failedRows"]], [("A", True), ("C", False)])   # a failed load can be tried again; the loaded row has no action
-        self.assertEqual([(r["id"], r["disabled"]) for r in o["refusedRows"]], [("A", True), ("C", True)])    # refused at start-up: stays off
-        self.assertIn('class="mi two sub"', o["adapterHtml"])                     # adapter rows are indented sub-rows
-        self.assertIn('<span class="ad on">adapter</span>', o["adapterHtml"])     # a loaded adapter: the chip lit
-        self.assertIn('<span class="ad">adapter</span>', o["adapterHtml"])        # an unloaded adapter: the chip dim
-        self.assertIn('data-model="Ad" disabled', o["adapterHtml"])               # the row carries no action of its own
-        self.assertIn('title="Ad (adapter)"', o["adapterHtml"])                   # the tooltip names it
+        self.assertEqual(o["idleAsleepRows"][0], {"label": "A, Asleep", "icons": ["rcopy go", "unrow on go", "rwake on go"]})
+        byId = {r["label"].split(",")[0]: r["icons"] for r in o["failedRows"]}
+        self.assertEqual(byId["A"], ["rcopy go", "unrow on go", "rsleep go"])   # a loaded, awake model: unload + sleep
+        self.assertEqual(byId["C"], ["rcopy go", "rload go", "rsleep off"])     # a failed load can be tried again
+        byId = {r["label"].split(",")[0]: r["icons"] for r in o["refusedRows"]}
+        self.assertEqual(byId["C"], ["rcopy go", "rload off", "rsleep off"])    # refused at start-up: stays off
+        self.assertEqual(o["adapterRows"], [
+            {"label": "A, Loaded", "icons": ["rcopy go", "unrow on go", "rsleep go"]},
+            {"label": "Ad (adapter), Loaded", "icons": ["rcopy go"]},
+            {"label": "Ad2 (adapter), Load", "icons": ["rcopy go"]},
+        ])
+        self.assertIn('class="mi md sub"', o["adapterHtml"])                     # adapter rows are indented sub-rows
+        self.assertIn('<span class="ad on">adapter</span>', o["adapterHtml"])    # a loaded adapter: the chip lit
+        self.assertIn('<span class="ad">adapter</span>', o["adapterHtml"])       # an unloaded adapter: the chip dim
+        self.assertIn('title="Ad (adapter)', o["adapterHtml"])                   # the tooltip names it
 
 
 class LogStreamAndLevels(unittest.TestCase):
