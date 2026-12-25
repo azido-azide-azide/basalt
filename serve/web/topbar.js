@@ -223,7 +223,7 @@ const BTBar = (function () {
         + `<button type="button" class="tx${cp ? " ok" : ""}" data-k="rcopy:${esc(m.id)}" data-act="rcopy" data-id="${esc(m.id)}" title="${copyLabel}" aria-label="${copyLabel}">`
         + `<span class="nm"><span>${esc(m.id)}</span><i class="ci">${cp ? ICO.check : ICO.copy}</i></span>${line}</button>${tail}</div>`;
     }).join("");
-    return pp(" mdl r", rows, t("topbar.models"), "dialog");
+    return pp(" mdl", rows, t("topbar.models"), "dialog");
   }
   const ib = (id, b, icon) => `<button type="button" class="ib${b.on ? " on" : ""}" data-k="${b.act}:${esc(id)}" data-act="${b.act}" data-id="${esc(id)}"`
     + `${b.off ? ' aria-disabled="true"' : ""} title="${esc(b.title)}" aria-label="${esc(b.title)}">${icon}</button>`;
