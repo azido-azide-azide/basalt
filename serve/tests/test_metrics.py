@@ -77,9 +77,10 @@ class Http(unittest.TestCase):
     def test_the_contract(self):
         code, m = self.call("/metrics")
         self.assertEqual(code, 200)
-        self.assertEqual(set(m), {"engine", "live", "requests", "best", "totals", "conversation", "experts_map", "hardware", "hardware_static",
+        self.assertEqual(set(m), {"engine", "live", "requests", "best", "rates", "totals", "conversation", "experts_map", "hardware", "hardware_static",
                                  "history", "gaps", "models", "swap", "started", "build"})
         self.assertEqual(m["build"], {"version": "1.2.3", "commit": "4503d9a78a"})
+        self.assertEqual(set(m["rates"]), {"decode", "prefill"})   # per-request rate series
         self.assertEqual(m["started"], int(self.svc.started_at))
         self.assertEqual(m["best"], {})
         self.assertEqual((m["engine"]["model"], m["engine"]["max_context"]), (self.svc.model, 16384))
@@ -152,9 +153,10 @@ class Http(unittest.TestCase):
         rows = self.call("/metrics")[1]["requests"]
         self.assertEqual([r["id"] for r in rows], ["r_0004", "r_0003", "r_0002", "r_0001"])      # newest first
         self.assertEqual([r["path"] for r in rows], paths[::-1])
-        self.assertEqual(set(rows[0]), {"id", "path", "slot", "time", "duration_s", "finish", "prompt_tokens", "reused",
+        self.assertEqual(set(rows[0]), {"id", "path", "slot", "time", "duration_s", "finish", "error_msg", "prompt_tokens", "reused",
                                         "output_tokens", "decode_tok_s", "prompt_ms", "hit_rate",
                                         "pcie_share", "ssd_share", "drafts_offered", "drafts_accepted", "ttft_s", "draft_len"})
+        self.assertIsNone(rows[0]["error_msg"])                    # a clean "stop" carries no error
         self.assertEqual((rows[0]["reused"], rows[0]["hit_rate"], rows[0]["drafts_accepted"]), (3, 0.9, 2))
         self.assertEqual(rows[0]["slot"], 0)
         self.assertGreaterEqual(rows[0]["ttft_s"], 0)
@@ -182,6 +184,16 @@ class Http(unittest.TestCase):
         best = self.call("/metrics")[1]["best"]
         self.assertEqual(best["decode"], {"tok_s": 120.0, "id": "r_0003", "time": 3.0, "output_tokens": 256})
         self.assertEqual(best["prefill"], {"tok_s": 4000.0, "id": "r_0001", "time": 1.0, "read_tokens": 8000})
+
+    def test_rates_include_every_finished_request(self):
+        self.svc.history.extend([
+            {"decode_tok_s": 120.0, "prompt_tokens": 100, "reused": 20, "prompt_ms": 80.0},
+            {"decode_tok_s": 80.0, "prompt_tokens": 100, "reused": 0, "prompt_ms": 50.0},
+            {"decode_tok_s": None, "prompt_tokens": 0, "reused": 0, "prompt_ms": None},
+        ])
+        rates = self.call("/metrics")[1]["rates"]
+        self.assertEqual(rates["decode"], [80.0, 120.0])
+        self.assertEqual(rates["prefill"], [1000.0, 2000.0])
 
     def test_best_belongs_to_the_engine_that_made_it(self):
         self.svc._note_best({"id": "r_0001", "time": 1.0, "output_tokens": 300, "decode_tok_s": 400.0,

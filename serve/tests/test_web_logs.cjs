@@ -332,4 +332,24 @@ assert.equal(restrictedCtx.restrictedTab, "logs");
   assert.equal((listeners.get("visibilitychange") || new Set()).size, 0, "stop() unregisters visibilitychange");
 }
 
+// The new modal renders both the rate distribution and the exact request error.
+{
+  const body = { children: [], appendChild(el) { el.parentElement = this; this.children.push(el); } };
+  const modalCtx = vm.createContext({ ...ctx, document: { ...ctx.document, body } });
+  vm.runInContext(page() + `
+    M = { rates: { decode: [80, 120], prefill: [1000, 2000] } };
+    openDist("decode");
+    globalThis.modalHtml = document.body.children[0].innerHTML;
+    globalThis.errorRowHtml = requestsPane({ state: "idle" }, [{
+      id: "r_0001", time: 1, path: "/v1/chat/completions", finish: "error", error_msg: "boom"
+    }], false);
+  `, modalCtx);
+  assert.match(modalCtx.modalHtml, /Decode tok\/s/);
+  assert.match(modalCtx.modalHtml, /BAR CHART/);
+  assert.match(modalCtx.modalHtml, /mstat/);
+  assert.ok(!modalCtx.modalHtml.includes("undefined"));
+  assert.match(modalCtx.errorRowHtml, /class="ereason"/);
+  assert.match(modalCtx.errorRowHtml, /data-msg="boom"/);
+}
+
 console.log("Log SSE parser and web log handler: passed");

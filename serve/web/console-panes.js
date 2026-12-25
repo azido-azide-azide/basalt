@@ -173,7 +173,7 @@ function reqRows(live, reqs, multi) {
   const running = x => ({ t: Date.now() / 1000 - (x.elapsed_s || 0), id: BTI18N.t('requests.running'), model: x.model, path: "", out: x.generated, tps: x.tok_s, dur: x.elapsed_s, live: true });
   if (many) live.models.filter(busy).forEach(x => rows.push(running(x)));
   else if (!multi && busy(live)) rows.push(running(live));
-  reqs.forEach(r => rows.push({ t: r.time, id: r.id, model: r.model, slot: r.slot, path: r.path, out: r.output_tokens, tps: r.decode_tok_s, dur: r.duration_s, finish: r.finish, r }));
+  reqs.forEach(r => rows.push({ t: r.time, id: r.id, model: r.model, slot: r.slot, path: r.path, out: r.output_tokens, tps: r.decode_tok_s, dur: r.duration_s, finish: r.finish, err: r.error_msg, r }));
   return rows;
 }
 // with several models loaded, live.models holds each one's own run and the table names each row's model
@@ -197,13 +197,25 @@ function requestsPane(live, reqs, multi) {
     + `<th class="r">${esc(BTI18N.t('requests.thOutput'))}</th><th class="r">${esc(BTI18N.t('requests.thRate'))}</th>`
     + (draft ? th('requests.thDraft', 1) : "") + (hit ? th('requests.thExperts', 1) : "") + `</tr></thead><tbody>`
     + rows.map(r => {
-      // a request that did not simply stop is marked on its id, with the reason
+      // a request that did not simply stop is marked on its id, with the reason;
+      // the short reason is clickable and opens the exact message
       const odd = r.finish && r.finish !== "stop" ? (r.finish === "error" ? "err" : "warn") : "";
-      return `<tr${r.live ? ` class="live"` : ""}><td>${clock(r.t * 1000)}</td><td class="${odd}">${esc(r.id)}${odd ? ` · ${esc(r.finish)}` : ""}</td>`
+      const reason = r.finish && r.finish !== "stop"
+        ? ` · <span class="ereason" data-id="${esc(r.id)}" data-t="${r.t}" data-ep="${esc(r.path ? ep(r.path) : "-")}" data-msg="${esc(r.err || r.finish)}" tabindex="0" title="${esc(BTI18N.t('requests.clickExactMessage', { reason: r.err || r.finish }))}">${esc(shortReason(r.finish, r.err))}</span>`
+        : "";
+      return `<tr${r.live ? ` class="live"` : ""}><td>${clock(r.t * 1000)}</td><td class="${odd}">${esc(r.id)}${reason}</td>`
         + (many ? `<td class="dim">${esc(r.model || "-")}</td>` : "")
         + (multi ? `<td class="dim">${num(r.slot) ? esc(BTI18N.t('requests.slotLabel', { n: r.slot + 1 })) : "-"}</td>` : "")
         + `<td>${r.live ? "-" : esc(ep(r.path))}</td><td class="r">${num(r.dur) ? esc(BTI18N.t('ui.seconds', { n: r.dur.toFixed(1) })) : "-"}</td>${before(r.r)}<td class="r">${num(r.out) ? kn(r.out) : "-"}</td><td class="r">${num(r.tps) ? r.tps.toFixed(1) : "-"}</td>${after(r.r)}</tr>`;
     }).join("") + `</tbody></table>`;
+}
+// the chip's short label: the last meaningful segment of the message
+function shortReason(finish, errMsg) {
+  if (!errMsg) return finish;
+  const last = String(errMsg).split("|").pop().trim();
+  const m = last.match(/Error type:\s*(.+)/);
+  const core = (m ? m[1] : last).replace(/"/g, "");
+  return core.length > 42 ? core.slice(0, 41) + "…" : core || finish;
 }
 const mss = s => `${Math.floor(s / 60)}:${p2(Math.floor(s % 60))}`;
 function queuePane(live) {

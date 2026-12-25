@@ -258,9 +258,15 @@ class ServiceStatus:
         with self.status_lock:
             self._drop_stale_best()
             best = {k: dict(v) for k, v in self.best.items()}
+        # the whole per-request rate series (every kept finish, no gates, since the engine started):
+        # what the click-the-big-number distribution modal plots
+        rates = {"decode": sorted(r["decode_tok_s"] for r in hist if r.get("decode_tok_s")),
+                 "prefill": sorted(round(((r["prompt_tokens"] or 0) - (r["reused"] or 0)) * 1000 / r["prompt_ms"], 1)
+                                   for r in hist
+                                   if (r["prompt_tokens"] or 0) - (r["reused"] or 0) > 0 and r.get("prompt_ms"))}
         console = getattr(self.engine, "console", None)
         return {**({"slots": rows if self.loaded() else []} if include_slots else {}),
-                "engine": engine, "live": live, "requests": hist[::-1][:REQUESTS_SHOWN], "best": best,
+                "engine": engine, "live": live, "requests": hist[::-1][:REQUESTS_SHOWN], "best": best, "rates": rates,
                 "experts_map": console.expert_map() if console is not None else None,
                 "gaps": console.gaps() if console is not None else None,
                 "started": int(self.started_at), "totals": totals,

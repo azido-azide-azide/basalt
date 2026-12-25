@@ -105,6 +105,7 @@ function drawHero(live, hist, reqs, best, slots, total) {
   const act = slots.filter(x => x.is_processing).length;
   text($("#dec-sub"), total > 1 ? act ? BTI18N.t('hero.slotsBusy', { total, active: act }) : BTI18N.t('hero.slotsIdle', { total }) : act ? BTI18N.t('hero.oneSlotBusy') : BTI18N.t('hero.oneSlotIdle'));
   title($("#dec-v"), [bd ? BTI18N.t('hero.bestDecodeTitle', { rate: fmt(bd.tok_s, 1), id: bd.id, tokens: fmt(bd.output_tokens), time: clock(bd.time * 1000) }) : "",
+    BTI18N.t('hero.clickDistributionTitle'),
     cached(conv, live) ? BTI18N.t('hero.chatCachedLine', { n: conv.parked, gib: gib(conv.bytes) }) : ""].filter(Boolean).join("\n"));
 
   // the live read rate while reading, else the newest finished request's that really read its prompt (a follow-up that read a
@@ -123,8 +124,100 @@ function drawHero(live, hist, reqs, best, slots, total) {
   const hit = r && r.prompt_tokens > 0 && num(r.reused) ? Math.round(r.reused / r.prompt_tokens * 100) : null;
   text($("#pre-sub"), lp ? BTI18N.t(lp.seconds != null ? (hit != null ? 'hero.lastPromptTimedCached' : 'hero.lastPromptTimed') : (hit != null ? 'hero.lastPromptPlainCached' : 'hero.lastPromptPlain'), { ...lp, pct: hit }) : "");
   title($("#pre-v"), [lp ? BTI18N.t(lp.seconds != null ? 'hero.lastPromptTitleTimed' : 'hero.lastPromptTitlePlain', lp) : "", hit != null ? BTI18N.t('hero.prefixCacheHitLine', { pct: hit }) : "",
-    bp ? BTI18N.t('hero.bestPrefillTitle', { rate: fmt(bp.tok_s), id: bp.id, tokens: fmt(bp.read_tokens) }) : ""].filter(Boolean).join("\n"));
+    bp ? BTI18N.t('hero.bestPrefillTitle', { rate: fmt(bp.tok_s), id: bp.id, tokens: fmt(bp.read_tokens) }) : "",
+    BTI18N.t('hero.clickDistributionTitle')].filter(Boolean).join("\n"));
 }
+
+/* ---- modal: one overlay, reused by the error view and the rate distributions ---- */
+let modalEl = null, modalKey = null;
+function openModal(titleHtml, bodyHtml, tone) {
+  closeModal();
+  modalEl = document.createElement("div");
+  modalEl.className = "modal";
+  html(modalEl, `<div class="mbox" role="dialog" aria-modal="true">`
+    + `<div class="mhd ${tone || ""}"><span>${titleHtml}</span><button type="button" aria-label="${esc(BTI18N.t('modal.close'))}">×</button></div>`
+    + `<div class="mbd">${bodyHtml}</div></div>`);
+  modalEl.addEventListener("click", e => { if (e.target === modalEl || e.target.tagName === "BUTTON") closeModal(); });
+  document.body.appendChild(modalEl);
+  modalKey = e => { if (e.key === "Escape") closeModal(); };
+  document.addEventListener("keydown", modalKey);
+}
+function closeModal() {
+  if (!modalEl) return;
+  modalEl.remove(); modalEl = null;
+  if (modalKey) { document.removeEventListener("keydown", modalKey); modalKey = null; }
+}
+
+/* ---- rate distributions: click the big Decode/Prefill numbers ----
+   histogram of the per-request rates of EVERY finished request the engine kept
+   (its history deque, ≤500 since the engine started), fed by /metrics .rates. */
+$(".hero").addEventListener("click", e => {
+  const d = e.target.closest(".col.dec, .col.pc"); if (!d) return;
+  openDist(d.classList.contains("pc") ? "prefill" : "decode");
+});
+function openDist(kind) {
+  const v = (((M || {}).rates) || {})[kind] || [];
+  const gate = kind === "decode" ? BTI18N.t('modal.gateDecode') : BTI18N.t('modal.gatePrefill');
+  const title = kind === "decode" ? esc(BTI18N.t('modal.distDecodeTitle')) : esc(BTI18N.t('modal.distPrefillTitle'));
+  if (!v.length) { openModal(title, `<div class="empty">${esc(BTI18N.t(kind === "decode" ? 'modal.noDecodeRates' : 'modal.noPrefillRates'))}</div>`); return; }
+  const st = stats(v);
+  const W = 560, H = 176, padL = 34, padB = 20, padT = 10;
+  const lo = v[0], hi = v[v.length - 1];
+  const iw = W - padL, ih = H - padB - padT;
+  const fill = kind === "decode" ? "var(--accent)" : "var(--fg-2)";
+  const grid = [0, .5, 1].map(f => `<line x1="${padL}" x2="${W}" y1="${padT + ih - f * ih}" y2="${padT + ih - f * ih}" stroke="${f === 0 ? "var(--line)" : "var(--line-soft)"}" vector-effect="non-scaling-stroke"/>`).join("");
+  // binner: n bins over [lo, hi]; the count axis top is the ladder rung over the max bin
+  function binned(nWanted) {
+    const n = clamp(Math.max(1, Math.min(nWanted, new Set(v).size)), 1, nWanted);
+    const bw2 = (hi - lo) / n || 1;
+    const bs = new Array(n).fill(0);
+    v.forEach(x => bs[clamp(Math.floor((x - lo) / bw2), 0, n - 1)]++);
+    const top2 = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find(s2 => s2 >= Math.max(...bs)) || Math.ceil(Math.max(...bs) / 1000) * 1000;
+    return { n, bw: bw2, b: bs, top: top2, bwid: iw / n };
+  }
+  function yLabels(top2) { return `<span class="mtk yl" style="top:0">${tick(top2)}</span><span class="mtk yl" style="top:50%">${tick(top2 / 2)}</span>`; }
+
+  // panel 1: the bars (adaptive bin count; the number under EVERY bar = that bin's lower bound)
+  const nb = clamp(Math.ceil(Math.log2(v.length) + 1), 1, Math.min(20, new Set(v).size));
+  const B = binned(nb);
+  let barRects = "", barTicks = "";
+  B.b.forEach((c, i) => {
+    if (!c) return;
+    const hh = c / B.top * ih;
+    barRects += `<rect x="${(padL + i * B.bwid + B.bwid * .12).toFixed(1)}" y="${(padT + ih - hh).toFixed(1)}" width="${(B.bwid * .76).toFixed(1)}" height="${hh.toFixed(1)}" fill="${fill}" opacity=".9"/>`;
+    barTicks += `<span class="mtk" style="left:${(padL + i * B.bwid + B.bwid * .5) / W * 100}%">${tick(lo + i * B.bw)}</span>`;
+  });
+  if (hi > lo) barTicks += `<span class="mtk end" style="right:0">${tick(hi)}</span>`;
+  const barSvg = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}${barRects}</svg>`;
+
+  // panel 2: the line: FIXED 20 bins, the curve through the bin midpoints,
+  // the tok/s of every bin's lower bound under every dot; no end tick, the max is in the stats row
+  const L = binned(20);
+  const pts = L.b.map((c, i) => [padL + i * L.bwid + L.bwid * .5, padT + ih - (c / L.top) * ih]);
+  const path = "M" + pts.map(pt => `${pt[0].toFixed(1)},${pt[1].toFixed(1)}`).join("L");
+  const area = `M${pts[0][0].toFixed(1)},${padT + ih} L` + pts.map(pt => `${pt[0].toFixed(1)},${pt[1].toFixed(1)}`).join("L") + ` L${pts[pts.length - 1][0].toFixed(1)},${padT + ih} Z`;
+  const dots = pts.map(pt => `<circle cx="${pt[0].toFixed(1)}" cy="${pt[1].toFixed(1)}" r="2.2" fill="var(--surface)" stroke="${fill}" stroke-width="1.4"/>`).join("");
+  const lineTicks = L.b.map((c, i) => `<span class="mtk" style="left:${(padL + i * L.bwid + L.bwid * .5) / W * 100}%">${tick(lo + i * L.bw)}</span>`).join("");
+  const lineSvg = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}<path d="${area}" fill="${fill}" opacity=".10"/><path d="${path}" fill="none" stroke="${fill}" stroke-width="1.8" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>${dots}</svg>`;
+
+  openModal(title, `<div class="mstat"><span><b>${fmt(v.length)}</b> ${esc(BTI18N.t('modal.wordRequests'))}</span>`
+    + `<span>${esc(BTI18N.t('modal.statMin'))} <b>${fmt(st.min, 1)}</b></span><span>${esc(BTI18N.t('modal.statMedian'))} <b>${fmt(q(v, .5), 1)}</b></span>`
+    + `<span>${esc(BTI18N.t('modal.statP85'))} <b>${fmt(q(v, .85), 1)}</b></span><span>${esc(BTI18N.t('modal.statP95'))} <b>${fmt(q(v, .95), 1)}</b></span>`
+    + `<span>${esc(BTI18N.t('modal.statMax'))} <b>${fmt(st.max, 1)}</b></span></div>`
+    + `<div class="msub">${esc(BTI18N.t(nb === 1 ? 'modal.barBinsOne' : 'modal.barBins', { n: nb }))}</div>`
+    + `<div class="mchart">${barSvg}${yLabels(B.top)}${barTicks}</div>`
+    + `<div class="msub">${esc(BTI18N.t('modal.lineBins'))}</div>`
+    + `<div class="mchart">${lineSvg}${yLabels(L.top)}${lineTicks}</div>`
+    + `<div class="mnote">${esc(BTI18N.t('modal.distNote', { n: fmt(v.length), gate }))}</div>`);
+}
+
+const q = (sorted, p) => sorted.length ? sorted[clamp(Math.ceil(sorted.length * p) - 1, 0, sorted.length - 1)] : null;
+$("#p-req").addEventListener("click", e => {
+  const s = e.target.closest(".ereason"); if (!s || !s.dataset.msg) return;
+  openModal(esc(BTI18N.t('modal.requestTitle', { id: s.dataset.id, time: clock((+s.dataset.t * 1000) || Date.now()) }))
+    + (s.dataset.ep && s.dataset.ep !== "-" ? ` · ${esc(s.dataset.ep)}` : ""),
+    `<div class="emsg">${esc(s.dataset.msg)}</div>`, "error");
+});
 
 /* ---- the expert map. Its cells fill the column. Without a per-expert map from the server (PENDING) it is the last request's lookup
    split drawn as cells: one cell per 1/N of the lookups, in tier order, static until the next request. A dense model's weights

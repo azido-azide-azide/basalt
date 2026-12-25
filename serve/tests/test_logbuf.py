@@ -43,6 +43,11 @@ class Levels(unittest.TestCase):
                      "a fatal exception was aborted", "[server] stuck? no, retrying is not a marker"):
             self.assertEqual(self.read(text), ["info"], text)
 
+    def test_crash_lines_are_errors_without_a_marker(self):
+        self.assertEqual(self.read("src/model.cu:42", "terminate called after throwing an exception",
+                                   "Segmentation fault", "core dumped", "ordinary engine output"),
+                         ["err", "err", "err", "err", "info"])
+
     def test_server_markers(self):
         self.assertEqual(self.read("[server] ready", "[server] warning: no API key", "[server] error: boom",
                                    "[server] error-free run"), ["info", "warn", "err", "info"])

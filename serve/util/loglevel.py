@@ -24,6 +24,9 @@ LEGACY = re.compile(r"basalt (?P<lvl>warning|error): (?P<text>.*)", re.S)
 SERVER = re.compile(r"\[server\] (?:(?P<lvl>warning|error)(?:: | {2,}))?")
 TRACEBACK = "Traceback (most recent call last):"
 CHAINED = ("During handling of the above exception", "The above exception was the direct cause")
+CRASH = re.compile(
+    r"\.(?:cu|cpp|cc|cxx|hpp|hh|c):(\d+)|terminate called after throwing|CUDA_CHECK\w*.*failed|"
+    r"what\(\):|Segmentation fault|^Aborted|core dumped")
 
 
 def unstamp(line: str) -> str:
@@ -78,4 +81,6 @@ class LevelReader:
         if e is not None:
             return e.level
         s = server_level(line)
-        return INFO if s is None else s
+        if s is not None:
+            return s
+        return ERR if CRASH.search(line) else INFO
