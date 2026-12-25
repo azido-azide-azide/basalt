@@ -117,6 +117,8 @@ const BTBar = (function () {
     return { hidden: false, id: m.id, disabled: busy, label: t("topbar.unloadModel"), title: busy ? t("models.requestRunningOrQueued") : t("models.unloadTitle", { id: m.id }) };
   }
 
+  const startupFailed = () => (M && M.startup && M.startup.failed) || [];
+
   /* what the control shows: the model's name and a status word in the same line, in every state */
   function view() {
     if (!M) return { name: lastName, word: locked ? t("ui.locked") : seen ? t("ui.offline") : t("ui.connecting"), s: locked || seen ? "offline" : "idle", off: true, models: [] };
@@ -136,7 +138,7 @@ const BTBar = (function () {
     else if (none) { if (models.some(m => m.status.value === "failed")) { word = t("ui.loadFailed"); s = "offline"; } }
     else if (live.state === "asleep") { word = t("ui.asleep"); s = "idle"; }
     else { word = t("topbar.ready"); s = "online"; }
-    const refused = (M.startup && M.startup.failed) || [];
+    const refused = startupFailed();
     if (refused.length) tip = refused.map(f => `${f.model}: ${f.error}`).join("\n");
     return { name: none ? "" : name, word, s, tip, models, live, busy, none, off: false, count: ((live.slots || {}).active) || 0 };
   }
@@ -170,7 +172,7 @@ const BTBar = (function () {
   function modelPop(v) {
     if (!v.models.length) return "";
     const rows = v.models.map(m => {
-      const st = m.status.value, go = st === "unloaded" || (st === "failed" && !m.status.error) || (st === "loaded" && !!m.asleep);
+      const st = m.status.value, go = st === "unloaded" || (st === "failed" && !startupFailed().some(f => f.model === m.id)) || (st === "loaded" && !!m.asleep);
       const on = m.id === v.name && st === "loaded" && !m.asleep, ctx = m.context_length ? t("topbar.ctx", { n: kt(m.context_length) }) : "";
       return `<button type="button" class="mi two${on ? " ld" : ""}" role="menuitemradio" aria-checked="${on}" data-k="m:${esc(m.id)}" data-model="${esc(m.id)}"`
         + `${go && !v.busy ? "" : " disabled"}${m.status.error ? ` title="${esc(m.status.error)}"` : ""}><span class="tx"><span>${esc(m.id)}</span>`
