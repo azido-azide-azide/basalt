@@ -406,6 +406,13 @@ vm.runInNewContext(fs.readFileSync(process.argv.slice(2).find(p => p.endsWith("a
   BTBar.update({ live: idle, engine: { model: "A" }, models: withFailed,
                  startup: { state: "ready", failed: [{ model: "C", error: "no such file" }] } });
   out.refusedRows = rowsOf(hdr.innerHTML);                    // refused by the start-up checks: the row stays disabled
+  const withAdapter = [
+    { id: "A", status: { value: "loaded" }, asleep: false },
+    { id: "Ad", parent: "A", status: { value: "loaded" }, asleep: false },
+    { id: "Ad2", parent: "A", status: { value: "unloaded" }, asleep: false },
+  ];
+  BTBar.update({ live: idle, engine: { model: "A" }, models: withAdapter });
+  out.adapterHtml = hdr.innerHTML;                            // adapter rows: sub-indent, chip, no action of their own
   globalThis.out = out;`, Object.assign(ctx, { posts }));
 process.stdout.write(JSON.stringify(ctx.out));
 """
@@ -435,6 +442,11 @@ process.stdout.write(JSON.stringify(ctx.out));
         self.assertEqual(o["idleAsleepRows"][0], {"id": "A", "checked": "false", "disabled": False, "word": "Asleep"})
         self.assertEqual([(r["id"], r["disabled"]) for r in o["failedRows"]], [("A", True), ("C", False)])   # a failed load can be tried again; the loaded row has no action
         self.assertEqual([(r["id"], r["disabled"]) for r in o["refusedRows"]], [("A", True), ("C", True)])    # refused at start-up: stays off
+        self.assertIn('class="mi two sub"', o["adapterHtml"])                     # adapter rows are indented sub-rows
+        self.assertIn('<span class="ad on">adapter</span>', o["adapterHtml"])     # a loaded adapter: the chip lit
+        self.assertIn('<span class="ad">adapter</span>', o["adapterHtml"])        # an unloaded adapter: the chip dim
+        self.assertIn('data-model="Ad" disabled', o["adapterHtml"])               # the row carries no action of its own
+        self.assertIn('title="Ad (adapter)"', o["adapterHtml"])                   # the tooltip names it
 
 
 class LogStreamAndLevels(unittest.TestCase):
