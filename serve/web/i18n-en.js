@@ -243,6 +243,8 @@ window.BASALT_LOCALES.en = {
   "chat.statRate": "{n} tok/s",
   "chat.statTtft": "TTFT {n} ms",
   "topbar.console": "Console",
+  "topbar.copyModelTitle": "Copy model name",
+  "topbar.unload": "Unload",
   "topbar.ctx": "{n} ctx",
   "topbar.requests": "Requests",
   "topbar.ready": "Ready",
