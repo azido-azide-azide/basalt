@@ -114,6 +114,10 @@ td, th, .v, .num { font-family: var(--font-mono); font-variant-numeric: tabular-
 .btn[aria-disabled="true"] { opacity: .4; cursor: default; }
 .btn.q { border-color: var(--line); color: var(--fg-2); }
 .btn.q:hover { color: var(--fg); filter: none; }
+/* the topbar base .top .dd > .t paints var(--fg) over the quiet twin; upstream keeps the dots tile grey at
+   rest and bright on hover, so the fork defers to .q inside the bar */
+.top .dd > .t.btn.q { color: var(--fg-2); }
+.top .dd > .t.btn.q:hover { color: var(--fg); }
 .btn.sm { min-height: 28px; padding: 0 12px; }
 .ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 /* the one popover: near-black, hairline border, 6px radius, a deep tight shadow, 8px under its trigger */
