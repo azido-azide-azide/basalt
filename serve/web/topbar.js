@@ -78,7 +78,7 @@ const BTBar = (function () {
     film: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="1.5"/><path d="m16 10.5 5-3v9l-5-3z"/></svg>`,   // and its Video icon
     eject: `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 10.5L8 3.5l4.5 7z"/><path d="M3.5 13.5h9"/></svg>`,
     globe: `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M2 8h12"/><path d="M8 2c1.9 1.8 2.6 3.8 2.6 6S9.9 12.2 8 14c-1.9-1.8-2.6-3.8-2.6-6S6.1 3.8 8 2z"/></svg>`,
-    dots: `<svg width="16" height="4" viewBox="0 0 16 4" aria-hidden="true"><circle cx="2" cy="2" r="1.5" fill="currentColor"/><circle cx="8" cy="2" r="1.5" fill="currentColor"/><circle cx="14" cy="2" r="1.5" fill="currentColor"/></svg>`,
+    dots: `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></g></svg>`,
   };
 
   let top = null, page = "console", M = null, locked = false, seen = false, lastName = "", last = "";
