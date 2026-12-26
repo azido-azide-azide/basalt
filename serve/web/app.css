@@ -84,6 +84,9 @@ td, th, .v, .num { font-family: var(--font-mono); font-variant-numeric: tabular-
 .top .cnt { margin-left: 6px; font: 400 12px/1 var(--font-mono); font-weight: 400; color: var(--fg-3); }
 .top .nav a[aria-current="page"] .cnt { color: var(--fg-2); }
 .top .dd { position: relative; flex: none; min-width: 0; }
+/* the fork's topbar base for .dd buttons: its colour outranks .btn.q's quiet grey, which is what the fork's
+   dots tile renders (upstream and the quiet twin say grey) - ported so both surfaces paint the tile alike */
+.top .dd > .t { display: flex; align-items: center; gap: 10px; max-width: 100%; min-height: 34px; padding: 0 10px; border-radius: 6px; font: 500 14px/1 var(--font-sans); color: var(--fg); white-space: nowrap; }
 /* the model: its name, what is happening to it and the menu's chevron, in a thin outline of its status' colour, muted until it is
    hovered or its menu is open */
 .top .dd.model { display: flex; flex: 0 1 auto; max-width: 260px; }
