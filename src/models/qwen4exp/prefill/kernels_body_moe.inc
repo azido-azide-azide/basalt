@@ -64,6 +64,34 @@ __device__ __forceinline__ void moe_combine_stage(const float* __restrict__ Dm, 
     }
     bo[i] = bf(s + bfv(shared[i]) * sigm(sg[t]));
 }
+template <int KT, bool PEER_ACC>
+__device__ __forceinline__ void moe_combine_stage(const float* __restrict__ Dm, const int32_t* __restrict__ slot,
+                                                  const float* __restrict__ w, const uint16_t* __restrict__ shared,
+                                                  const float* __restrict__ sg, uint16_t* __restrict__ bo, int64_t i,
+                                                  int k_dyn, const float* __restrict__ peer_acc, int32_t peer_lo,
+                                                  int32_t peer_hi) {
+    const int64_t t = i / N, d = i % N;
+    float s = PEER_ACC ? peer_acc[i] : 0.0f;
+    if constexpr (KT > 0) {
+#pragma unroll
+        for (int k = 0; k < KT; ++k) {
+            const int32_t sl = slot[t * KT + k];
+            if constexpr (PEER_ACC) {
+                if (sl >= peer_lo && sl < peer_hi) continue;
+            }
+            s = fmaf(w[t * KT + k], Dm[(int64_t) sl * N + d], s);
+        }
+    } else {
+        for (int j = 0; j < k_dyn; ++j) {
+            const int32_t sl = slot[t * k_dyn + j];
+            if constexpr (PEER_ACC) {
+                if (sl >= peer_lo && sl < peer_hi) continue;
+            }
+            s = fmaf(w[t * k_dyn + j], Dm[(int64_t) sl * N + d], s);
+        }
+    }
+    bo[i] = bf(s + bfv(shared[i]) * sigm(sg[t]));
+}
 template <int KT>
 __global__ void moe_combine_kernel(const float* __restrict__ Dm, const int32_t* __restrict__ slot,
                                    const float* __restrict__ w, const uint16_t* __restrict__ shared,
