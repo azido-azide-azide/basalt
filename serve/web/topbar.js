@@ -242,11 +242,13 @@ const BTBar = (function () {
     }).join("");
     return pp(" mdl r", rows, t("topbar.models"), "dialog");
   }
-  function morePop(v) {
+  function morePop(v, restart) {
     const langs = Object.keys(BTI18N.names).map(c => `<button type="button" class="mi lng" role="menuitemradio" aria-checked="${c === BTI18N.lang}" data-k="l:${c}" data-lang="${c}">`
       + `<span class="tx">${esc(BTI18N.names[c])}</span>${c === BTI18N.lang ? ICO.check : ""}</button>`).join("");
     return pp(" r", `<div class="lab">${esc(t("topbar.address"))}</div><div class="fld"><span>${esc(location.host)}</span>`
       + `<button type="button" data-k="copy" data-act="copy" class="${copied ? "ok" : ""}" aria-label="${esc(t("topbar.copyAddress"))}" title="${esc(t("topbar.copyAddress"))}">${copied ? ICO.check : ICO.copy}</button></div>`
+      + `<div class="hr"></div><button type="button" class="mi" role="menuitem" data-k="cfg" data-act="config" aria-haspopup="dialog"><span class="tx">${esc(t("cfg.title"))}</span></button>`
+      + (restart ? `<button type="button" class="mi" role="menuitem" data-k="rs" data-act="config" aria-haspopup="dialog"><span class="tx">${esc(t("topbar.restart"))}</span></button>` : "")
       + `<div class="hr"></div><div class="lab">${ICO.globe}<span>${esc(t("topbar.language"))}</span></div><div style="height:6px"></div>${langs}`, t("topbar.menu"));
   }
   function sharePop(v) {
@@ -272,11 +274,11 @@ const BTBar = (function () {
     const menu = (k, label, svg, pop) => `<div class="dd"${open === k ? " data-open" : ""}>${icon(k, label, svg, `data-dd="${k}" aria-haspopup="menu" aria-expanded="${open === k}"`)}${open === k ? pop(v) : ""}</div>`;
     const chatOpen = typeof BTChat !== "undefined" && !!BTChat && BTChat.isOpen();
     return `<a class="brand" href="./" data-view="console" data-k="brand"><img src="web/mark.svg" alt=""><span class="wordmark">BasaltTP</span></a>${verTag()}<span class="sep"></span>`
-      + `<nav class="nav" aria-label="${esc(t("topbar.pages"))}"><a href="./" data-view="console"${cur("console")}>${esc(t("topbar.console"))}</a><a href="api-monitor" data-view="requests"${cur("requests")}>${esc(t("topbar.requests"))}${n}</a></nav>`
-      + `<span class="grow"></span><div class="dd model"${open === "model" ? " data-open" : ""}>${modelBtn}${open === "model" ? modelPop(v) : ""}</div><span class="sep"></span>`
-      + `<div class="tools">${icon("chat", t("topbar.chat"), ICO.chat, `data-act="chat" aria-expanded="${chatOpen}" aria-controls="chat"`)}${menu("share", t("topbar.share"), ICO.share, sharePop)}`
-      + (restart ? icon("restart", t("topbar.restart"), ICO.restart, 'data-act="config" aria-haspopup="dialog"', Date.now() - restart < 500 ? " rs in" : " rs") : "")
-      + `${icon("config", t("cfg.title"), ICO.cog, 'data-act="config" aria-haspopup="dialog"')}${menu("more", t("topbar.menu"), ICO.dots, morePop)}</div>`;
+      + `<div class="dd model"${open === "model" ? " data-open" : ""}>${modelBtn}${open === "model" ? modelPop(v) : ""}</div><span class="grow"></span>`
+      + `<nav class="nav" aria-label="${esc(t("topbar.pages"))}"><a href="./" data-view="console"${cur("console")}>${esc(t("topbar.console"))}</a><a href="api-monitor" data-view="requests"${cur("requests")}>${esc(t("topbar.requests"))}${n}</a>`
+      + `<button type="button" class="chatnav" data-act="chat" aria-expanded="${chatOpen}" aria-controls="chat">${esc(t("topbar.chat"))}</button></nav>`
+      + `<span class="sep"></span><div class="dd"${open === "share" ? " data-open" : ""}><button type="button" class="btn" data-k="share" data-dd="share" aria-haspopup="menu" aria-expanded="${open === "share"}">${esc(t("topbar.share"))}</button>${open === "share" ? sharePop(v) : ""}</div>`
+      + `<div class="dd"${open === "more" ? " data-open" : ""}><button type="button" class="t dots btn q" data-k="more" data-dd="more" aria-haspopup="menu" aria-expanded="${open === "more"}" aria-label="${esc(t("topbar.menu"))}">${ICO.dots}</button>${open === "more" ? morePop(v, restart) : ""}</div>`;
   }
 
   function render() {

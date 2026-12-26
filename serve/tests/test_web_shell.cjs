@@ -130,8 +130,12 @@ for (const [file, name] of [["app.js", "console"], ["monitor.js", "requests"]]) 
   const ids = [...html.matchAll(/ id="([^"]+)"/g)].map(m => m[1]);
   assert.deepEqual(ids.filter((x, i) => ids.indexOf(x) !== i), [], "element ids are unique across both views");
   const bar = web("topbar.js");
-  assert.ok(bar.indexOf('data-act="config"') > 0 && bar.indexOf('data-act="config"') < bar.indexOf('menu("more"'), "the cogwheel stands before the menu");
-  assert.ok(!/morePop[^]*?data-act="config"[^]*?function sharePop/.test(bar), "and the menu has no entry of its own for the config");
+  // Leon mirrored the fork's ribbon: pill left, text nav + Share + dots right; the config and the restart
+  // entry live in the menu instead of icon tiles of their own
+  assert.ok(bar.indexOf('data-dd="model"') > bar.indexOf('wordmark">BasaltTP') && bar.indexOf('data-dd="model"') < bar.indexOf('class="grow"'), "the model pill sits left, before the grow");
+  assert.ok(bar.indexOf('class="chatnav"') > bar.indexOf('class="grow"') && bar.indexOf('data-dd="share"') > bar.indexOf('class="chatnav"'), "nav with Chat and the Share button stand right");
+  assert.ok(bar.indexOf('data-act="config"') > bar.indexOf('function morePop'), "the config entry lives in the menu");
+  assert.ok(bar.includes('class="t dots btn q"'), "the dots tile wears the fork's quiet-button look");
   assert.ok(bar.includes('data-view="console"') && bar.includes('data-view="requests"'));
 }
 // a language switch re-titles the page in place

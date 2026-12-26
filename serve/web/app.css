@@ -76,8 +76,8 @@ td, th, .v, .num { font-family: var(--font-mono); font-variant-numeric: tabular-
   font: 500 11px/1 var(--font-mono); color: var(--fg-2); white-space: nowrap; pointer-events: none;
   background: #090B0D; border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 10px 24px -8px rgba(0, 0, 0, .85); }
 .top .ver:hover .vtip, .top .ver:focus-visible .vtip, .top .ver.ok .vtip { display: block; }
-.top .sep { width: 1px; height: 16px; background: var(--line); flex: none; }
-.top .nav { display: flex; gap: 22px; align-items: center; flex: none; }
+.top .sep { width: 1px; height: 20px; background: var(--line); flex: none; }
+.top .nav { display: flex; gap: 20px; align-items: center; flex: none; }
 .top .nav a { font: 500 14px/1 var(--font-sans); color: var(--fg-3); padding: 8px 0; }
 .top .nav a:hover { color: var(--fg); }
 .top .nav a[aria-current="page"] { color: var(--fg); font-weight: 650; }
@@ -103,6 +103,11 @@ td, th, .v, .num { font-family: var(--font-mono); font-variant-numeric: tabular-
 .top .dn { flex: none; width: 14px; height: 14px; margin-inline-start: -3px; color: var(--fg-3); }
 /* chat, share, config and the menu: one size, one stroke, no borders; orange while what they open is open */
 .top .tools { display: flex; align-items: center; gap: 4px; flex: none; margin-inline-end: -8px; }
+/* the fork's ribbon, mirrored: the dots tile and the Chat text button */
+.top .dd > .t.dots { width: 34px; justify-content: center; padding: 0; }
+.top .dd > .t.dots.btn { min-height: 32px; border-radius: 8px; }
+.top .nav button.chatnav { font: 500 14px/1 var(--font-sans); color: var(--fg-3); padding: 8px 0; }
+.top .nav button.chatnav:hover { color: var(--fg); }
 .top .tb { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 6px; color: var(--fg-2); }
 .top .tb:hover { color: var(--fg); background: var(--surface); }
 .top .tb[aria-expanded="true"] { color: var(--accent); }
