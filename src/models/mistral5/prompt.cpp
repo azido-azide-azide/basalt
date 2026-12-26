@@ -23,7 +23,6 @@
 #include "models/mistral5/experts.hpp"
 #include "models/mistral5/pass_plan.hpp"
 #include "models/mistral5/prompt_peer_ping.hpp"
-#include "models/mistral5/queued_copy.hpp"
 #include "models/mistral5/session_internal.hpp"
 
 #include <cublas_v2.h>
