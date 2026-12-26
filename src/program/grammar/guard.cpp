@@ -749,6 +749,11 @@ bool Guard::mask_bits(const std::vector<float>& user_bias, bool use_cache, const
         forbid_dup_keys(n_words, bits);
     }
 
+    if (unique_keys_ && has_grammar_ && !state_.thinking &&
+        (!state_.blocks || (state_.phase != Phase::between && state_.phase != Phase::done))) {
+        forbid_dup_keys(n_words, bits);
+    }
+
     if (user_bias.size() == n) {
         for (size_t w = 0; w < n_words; ++w) {
             uint32_t m = bits[w];
