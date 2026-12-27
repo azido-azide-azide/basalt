@@ -1,5 +1,43 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/basalt-lockup-dark.png"><img src="assets/basalt-lockup-light.png" alt="Basalt" width="480"></picture></p>
 
+## This fork
+
+Upstream, plus the changes one deployment runs on top of it:
+
+- **`--load-threads N`** (`src/models/qwen4exp/flags.cpp`, `src/models/qwen4exp/load/sources.cpp`,
+  `docs/configuration/index.md`): the thread count of the start-up arena read. Upstream hardcodes 6 at the
+  call site; this fork runs 16. A flag and a config entry, so it follows `CONTRIBUTING.md` (no
+  environment-variable knobs).
+- **Overlap pin** (`src/core/expert_source.cpp` + the loader's `LoadItem::on_range` hook): the
+  host-registration pin runs beside the start load reads instead of after them (LandingPinner thread, ascending
+  registered prefix, bulk-pin-identical RamPin at finish) — −8.7 s on a cold load.
+- **Prompt-path warm** (`src/models/qwen4exp/serve/serve.cpp`): the prompt path warms once at start, the
+  full-chunk pass only — boots stop pre-sweeping narrow-window gemm algos (~9 s); the first odd-width prompt
+  pays its own sweep.
+- **Console figures** (`serve/service.py`, `serve/handler.py`, `serve/util/logbuf.py`, `serve/web/`): a P85 of
+  the decode and prefill rates stands beside the Best (the hero figures' tooltips and the Requests panel),
+  over best's own gates, and the log level filter counts every level over the server's lifetime and reads a
+  level's newest lines through `/api/logs?level=`, so boot-time lines show up although no client kept them.
+- **VRAM bar without a breakdown** (`serve/web/app.js`): a GPU card whose metrics carry no component split
+  still draws the labelled VRAM bar ("In use" + "Free"), so its graphs keep their column height instead of
+  stretching and dropping the bar beside a peer that has one.
+- **Bar splits** (`src/`, `serve/engine/console.py`, `serve/telemetry.py`, `serve/web/app.js`): when the
+  metrics do carry a split, the VRAM bar segments into experts, KV, the card's fixed weights and the CUDA
+  context (the engine reports each card's fixed weight bytes as a sixth field of the `cards=` line), the RAM
+  bar into experts, cache, the kernel and the apps around them; every label always draws, sliding out of its
+  neighbour instead of being hidden.
+- **`dash/`**: a second, always-up observer with its own small server, so the panels and the request history
+  survive an engine restart, with an optional `--api-key` gate on its data endpoints.
+- **`"vision-threads": N`** (`serve/config.py`, `serve/engine/vision.py`, `serve/server.py`): a model key that
+  passes `--threads N` to the `basalt-vision` sidecar, bounding the CPU burst of a `vision: "cpu"` encode.
+- **Chat slot affinity** (`serve/handler.py`, `serve/engine/process.py`): a multi-turn chat that names no
+  session identifies itself by its first user message, so a client that resends the whole history keeps one
+  slot even when a turn's re-rendered prompt matches none of the held K/V.
+
+Nothing else is changed.
+
+Synced to upstream `main` at `8c9c1a246` (2026-12-27) on top of `2af195198`; this roll adds 100 upstream commits. This fork's dashboard (the bar splits, the P85, the lifetime level counts, the request-id chips, the split panel, the slot hover, the PCIe strip, the CUDA bar labels) rides upstream's single-page shell: the fork's `serve/web/` is a closed set carried verbatim, so upstream's own console evolution does not apply to it. `--load-threads` is re-carried as a table entry, `vision-threads` caps the CPU vision sidecar's workers, and the fork's engine additions (the page-locked expert complement's `on_range` pinner, the slot-hold exception for a full resend's `m == size`, the cards report's per-card fixed-weight and per-card KV fields) land at the rewritten sites. The BF16 PLE rows this fork pioneered shipped upstream in 0.3.1 ([#185](https://github.com/jesdga95/basalt/pull/185)), so that is not carried here any more.
+
 Basalt is a local inference engine for large language models: **Qwen3.8-Flash-Next**, **DeepSeek-V4.1-Flash**, **Qwen3.8-27B**, **Qwen4-35B-A3B**, **Qwen3.6-35B-A3B** (opt-in), **Hy4.1-flash**, **Hy4-flash**, **Inkling 2 Mini**, **ERNIE-5.5-Flash**, **Gemma 4**, **GLM-5.3-Flash**, **Mistral 5 Nano** and **Muse Glimmer 1.5**. It runs
 on an NVIDIA Blackwell GPU (sm_120) on Linux and Windows x64, and on the integrated Blackwell of the DGX Spark and the RTX Spark
 (Arm64, sm_121), with what does not fit in VRAM
