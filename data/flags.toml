@@ -58,6 +58,9 @@ ple-io.doc = {type = "`direct`, `ram`", default = "`direct`", text = "Qwen4-35B-
 ple-row-cache.flag = {value = "N", type = "i64", default = 1048576, models = ["qwen4exp", "deepseek41"]}
 ple-row-cache.help = "bounded cache of fetched n-gram rows (default {default}; 0 = off)"
 ple-row-cache.doc = {type = "rows", default = "1048576 (`0` = off)", text = "Qwen4-35B-A3B and DeepSeek V4.1. Bounded cache of fetched n-gram rows with `--ple-io direct`. Row size depends on the pack. The index uses 8 bytes per slot up front; row data is allocated as the cache fills. `--ple-io ram` loads the table instead."}
+load-threads.flag = {value = "N", type = "int", default = 6, models = ["qwen4exp"]}
+load-threads.help = "threads that read the pack into the resident arena at start-up (default {default}).\nStart-up time only: raise it when the drive and the cores stream the pack faster than 6 threads pull. It changes no output."
+load-threads.doc = {type = "integer, at least 1", default = "6", text = "Flash-Next only. Threads that read the pack into the resident arena at start-up. Start-up time only; it changes no output."}
 ple-inflight.flag = {value = "N", type = "int", default = 256, models = ["qwen4exp"]}
 ple-inflight.help = "outstanding SSD reads (default {default})"
 ple-inflight.doc = {type = "integer, at least 1", default = "256", text = "Qwen4-35B-A3B. Outstanding SSD reads of the n-gram table with `ple-io direct`."}
