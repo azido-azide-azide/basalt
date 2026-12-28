@@ -61,6 +61,7 @@ struct Options : CommonOptions {
     /// set at the start); false: those come back from the file.
     bool lent_backed = true;
     bool resident_cpu_explicit = false;   // --resident-cpu-experts given by itself (not only implied)
+    int load_threads = model::flag_default::load_threads;   // --load-threads: pack reader threads into the arena
     int peer_adapt_swaps = model::flag_default::peer_adapt_swaps;
     /// The peer's experts are held only on the peer, not also in the RAM complement (needs --resident-experts).
     bool peer_exclusive = false;
