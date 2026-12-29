@@ -197,6 +197,9 @@ public:
     uint64_t context_bytes(int card) const;
     /// Device bytes the caches of a full context take beyond what the load reported for a new sequence.
     uint64_t context_room() const { return context_room_; }
+    /// Device bytes of the fixed weights on device `device`: its dense tensors, the drafter's weight tensors when they run
+    /// there, and the adapters' factors beside them - real allocation bytes, never a geometry estimate.
+    uint64_t card_weights_bytes(int device) const;
     /// Positions a new sequence keeps backed of `backed` (prefill_plan.hpp's keep_positions with this model's caches).
     int64_t keep_positions(int64_t backed) const;
     /// ... of card `card`'s caches.

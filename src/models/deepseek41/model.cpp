@@ -212,6 +212,16 @@ static std::vector<int> cache_ratios(const Geometry& g) {
 
 uint64_t DsModel::context_bytes() const { return ctxp::context_bytes(context(), cache_ratios(pack_.geo), cache_format_); }
 
+uint64_t DsModel::card_weights_bytes(int device) const {
+    uint64_t bytes = 0;
+    for (const auto& [name, t] : dev_)
+        if (t.device == device) bytes += t.bytes;
+    if (const std::shared_ptr<DsparkDrafter> d = shared_drafter_.lock())
+        if (d->device() == device) bytes += d->weights_bytes();
+    bytes += bank_.card_bytes(device);
+    return bytes;
+}
+
 uint64_t DsModel::context_bytes(int card) const {
     const Geometry& g = pack_.geo;
     std::vector<int> ratios;

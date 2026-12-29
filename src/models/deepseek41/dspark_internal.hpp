@@ -157,6 +157,7 @@ struct DsparkDrafter::Impl {
     int n_out = kT;   // the rows the live block drafts
     std::string kept_note;
     uint64_t bytes_taken = 0;
+    uint64_t weight_bytes = 0;   ///< the drafter's weight tensors alone (bytes_taken counts rings and scratch too)
     int64_t blocks = 0;
     double ms_body = 0, ms_head = 0;
 
