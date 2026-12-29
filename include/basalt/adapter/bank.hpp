@@ -58,12 +58,15 @@ public:
     const Places& places() const { return places_; }
     /// The factors `adapter` has at `place` in RAM; null: none.
     const Factors* host(int place, int adapter) const;
+    /// The device bytes card `device` holds for its adapters: the factor slabs and the table (0: none uploaded there).
+    uint64_t card_bytes(int device) const;
 
 private:
     struct Card {
         kernels::adapter::Factors* table = nullptr;
         std::vector<kernels::adapter::Factors> rows;   ///< the table as uploaded
         std::vector<void*> owned;
+        uint64_t bytes = 0;                            ///< every factor slab and table allocated on this card
     };
     bool place(Card& card, int device, bool experts, int64_t first, int64_t last, std::string& err);
     Places places_;

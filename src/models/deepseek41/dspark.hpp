@@ -86,6 +86,7 @@ public:
     int feature_floats() const;   ///< n_target_layers * n_embd
     int device() const;
     uint64_t device_bytes() const;   ///< what it took on its card
+    uint64_t weights_bytes() const;  ///< its weight tensors alone on its card
     const std::string& kept() const;   ///< how many experts each stage kept, and why all when that was not asked
 
     /// Window `w`'s latents of positions pos0.. from `n_rows` rows of target features (host, feature_floats() each).

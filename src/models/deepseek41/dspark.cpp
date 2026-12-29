@@ -105,6 +105,7 @@ int DsparkDrafter::feature_slot(int il) const {
 }
 int DsparkDrafter::device() const { return p_->device; }
 uint64_t DsparkDrafter::device_bytes() const { return p_->bytes_taken; }
+uint64_t DsparkDrafter::weights_bytes() const { return p_->weight_bytes; }
 const std::string& DsparkDrafter::kept() const { return p_->kept_note; }
 
 int DsparkDrafter::open_window() { return p_->opened < (int) p_->ring_pos.size() ? p_->opened++ : -1; }

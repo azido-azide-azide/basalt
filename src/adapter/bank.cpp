@@ -198,11 +198,17 @@ bool Bank::place(Card& card, int device, bool experts, int64_t first, int64_t la
         card.owned.push_back(new_table);
         card.table = new_table;
     }
+    card.bytes += slab_bytes + (new_table != nullptr ? table : 0);
     card.rows = std::move(next_rows);
     if (bytes > 0)
         log::info("basalt adapter", "CUDA%d holds %.1f MiB of %sfactors for %zu adapter%s", device, (double) bytes / 1048576.0,
                   experts ? "routed experts' " : "", adapters_.size(), adapters_.size() == 1 ? "" : "s");
     return true;
+}
+
+uint64_t Bank::card_bytes(int device) const {
+    const auto it = cards_.find(device);
+    return it == cards_.end() ? 0 : it->second.bytes;
 }
 
 int Bank::find(const std::string& name) const {

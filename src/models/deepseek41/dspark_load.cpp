@@ -160,6 +160,7 @@ bool DsparkDrafter::Impl::read(const core::FileRange& section, const std::string
     };
     const auto upload_t = [&](const TensorInfo& t, size_t bytes, void** dst, size_t pad = 0) {
         if (bytes == 0 || !alloc(dst, bytes + pad)) return false;
+        weight_bytes += bytes + pad;
         queue(t.offset, bytes, *dst);
         return true;
     };
@@ -198,6 +199,7 @@ bool DsparkDrafter::Impl::read(const core::FileRange& section, const std::string
         w.type = (int) t->type;
         const size_t one = bytes_of(*t) / kExperts;
         if (k.empty() || !alloc(&w.p, one * k.size() + kMxfp4Pad)) return false;
+        weight_bytes += one * k.size() + kMxfp4Pad;
         for (size_t i = 0; i < k.size(); ++i) queue(t->offset + (uint64_t) k[i] * one, one, (uint8_t*) w.p + i * one);
         return true;
     };
@@ -210,6 +212,7 @@ bool DsparkDrafter::Impl::read(const core::FileRange& section, const std::string
         }
         const size_t row = row_floats * 4;
         if (k.empty() || !alloc((void**) &p, row * k.size())) return false;
+        weight_bytes += row * k.size();
         for (size_t i = 0; i < k.size(); ++i) queue(t->offset + (uint64_t) k[i] * row, row, (uint8_t*) p + i * row);
         return true;
     };
@@ -297,6 +300,7 @@ bool DsparkDrafter::Impl::read(const core::FileRange& section, const std::string
             err = "dspark: out of device memory (output matrix)";
             return false;
         }
+        weight_bytes += h->bytes;   // the drafter's own copy of the output matrix is a weight on this card
         core::LoadItem it;   // copied from the head card once the pass has placed it there
         it.from = (const uint8_t*) h->ptr;
         it.from_device = head_dev;

@@ -123,7 +123,21 @@ model::Result Session::set_vram_reserve(int64_t mib, int64_t& expert_slots) {
 
 Session::ExpertCounts Session::expert_counts() const { return core::tier_counts(tiers()); }
 
-std::vector<Session::CardExperts> Session::experts_by_card() const { return core::tier_cards(tiers()); }
+std::vector<Session::CardExperts> Session::experts_by_card() const {
+    std::vector<CardExperts> out = core::tier_cards(tiers());
+    // Every card reports its fixed weight bytes, so the dash's residual wears its detail label instead of the lump:
+    // each row counts the dense tensors, the drafter's weights and adapters that really live on its device. A card the
+    // tier leaves slot-less still reports its weights.
+    for (CardExperts& c : out) c.weights_bytes = (int64_t) m_.card_weights_bytes(c.device);
+    for (int c = 0; c < m_.cards(); ++c) {
+        const int dev = m_.card_device(c);
+        bool seen = false;
+        for (const CardExperts& r : out)
+            if (r.device == dev) { seen = true; break; }
+        if (!seen) out.push_back({dev, 0, 0, (int64_t) m_.card_weights_bytes(dev)});
+    }
+    return out;
+}
 
 double Session::off_card_expert_share() const {
     const int64_t total = (int64_t) g_.n_layers * (int64_t) g_.n_expert;
